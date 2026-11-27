@@ -33,6 +33,12 @@ Branch `claude/nifty-gates-h5guqf`. Nothing goes live until it is merged to `mai
 - Small open items: "Folder read" counts the ledger file and "Files re-read" does not; core's note details show encoded
   paths; the landing page and app use 24 px desktop tap targets and an 11 px text floor (the docs use 44 px and 12 px).
 
+## Status 2026-11-27
+- Agent runs now start from `CONSTRAINTS.md` (standing rules and dated corrections from earlier runs; agents never
+  edit it). Saved workflows: `.claude/workflows/iqc-fix-loop.js` (fixers by area, the repo checks before any
+  verifier, a fresh verifier per finding, one retry carrying the reason, then the founder list) and
+  `iqc-weekly-review.js` (proposes CONSTRAINTS.md lines as a diff). Run records go in `runs/`, append only.
+
 ## Status 2026-10-30
 - Merged the Grok branches `bot/agent-copy-honesty` and `bot/pin-file-design-around`. Grok is out of tokens; the
   landing page is back with Claude.
