@@ -38,9 +38,11 @@ Round 1: 12 of 14 critical attacks fixed; HON-1 and MISSED-3 partly (a restarted
 original passed against `--pin-file`). Fixed in the fix round. Round 2: 13 fixed, HON-2 partly (below).
 
 ## Decisions for the founder
-1. **HON-2, default mode.** Without `--station-key`, an agent that makes its own separate ledger with a new key can seal
-   an invented input and the audit passes, with the note `station-keys-not-listed`. With `--station-key` it is untraced
-   (review). Options: keep (pass + note, documented), or make a lab audit with agent steps and no station keys a review.
+1. **HON-2, default mode. Decided 2026-11-27: review.** Without `--station-key`, an agent that makes its own separate
+   ledger with a new key could seal an invented input and the audit passed, with the note `station-keys-not-listed`.
+   Now an audit whose agent steps have measured inputs and no `--station-key` is the review item
+   `station-keys-not-listed` (exit 3), naming the keys that counted; a reviewer's approval does not clear it, only
+   listing the station keys does. Reason: the gate must sit outside what the agent controls.
 2. **Approvals without `--reviewer-key`.** Any key's approval clears a `no-inputs` step (same trust question).
 3. **`--strict`** fails every audit without a pinned head now (`no-pinned-head` is a note, and strict fails on notes).
 4. `untraced-input` stays a review item after a reviewer approves the step (only `no-inputs` is cleared). Conservative.
