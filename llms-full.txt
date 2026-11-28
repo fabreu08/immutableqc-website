@@ -17,7 +17,7 @@ Works today:
 Upcoming: an npm package; a Windows installer and service; values read from inside files; per-person keys and signatures; Merkle batches; sealing inside the vendor's software; post-quantum signatures.
 
 Try it in one command (Linux; it runs only if the SHA-256 matches):
-curl -fsSO https://immutableqc.com/download/iqc.mjs && echo "326c3c87bdd5771d1d638c5f9f41f9d7e52fb5639ece3b85ced7c57210476509  iqc.mjs" | sha256sum -c - && node iqc.mjs help
+curl -fsSO https://immutableqc.com/download/iqc.mjs && echo "f6e0be774f43117396788eb18b4351d5272da124541b247e076c167b556b7b77  iqc.mjs" | sha256sum -c - && node iqc.mjs help
 macOS: shasum -a 256 -c. Windows: certutil -hashfile iqc.mjs SHA256, then compare. If they differ, do not run it.
 
 Connect it from any MCP client that starts local servers over standard input and output:

@@ -467,6 +467,51 @@ test('N2, N6: a ledger the caller could not pair with the audited folder is one 
   assert.equal(IQC.auditMany([E(bio, { 'plate.csv': P }, { unpaired: true })]).verdict, 'pass')
 })
 
+test('N2 (round 2): a ledger paired with the audited folder by its files is not silently checked against the wrong folder', () => {
+  const SKb = { stationKeys: [bio.keyId] }
+  const paired = (f) => E(bio, f, { root: '', label: 'lab', folderOwn: true, paired: true, ledgerPath: 'store/bio.ledger.jsonl' })
+  // the attack: a copy of the sealed original at the top of the lab folder, the station's own file changed in bio/
+  for (const T of ['well,signal\nA1,0.1\n', 'changed, and a new size\n']) {
+    const r = IQC.auditMany([paired({ 'plate.csv': P, 'bio/plate.csv': T }), E(agent, agentFiles)], SKb)
+    assert.equal(r.verdict, 'review', T)
+    assert.deepEqual([codes(r.problems), codes(r.forReview)], [[], ['paired-folder-unsure']])
+    assert.equal(r.forReview[0].message, '1 ledger was paired with the audited folder by the files it seals, while a folder inside holds files at as many of its sealed paths, some of them with other bytes: that folder may be the one it seals.')
+    assert.equal(r.forReview[0].items[0], 'lab: bio holds files at 1 of the 1 sealed path (the audited folder holds 1), 1 with other bytes than sealed (bio/plate.csv): if store/bio.ledger.jsonl seals bio, it changed since it was sealed. Audit that folder with it: iqc audit <folder>/bio --ledger store/bio.ledger.jsonl.')
+    assert.equal(r.summary, 'Review: 1 ledger was paired with a folder that may not be the one it seals. Each is recorded below.')
+    assert.equal(IQC.auditMany([paired({ 'plate.csv': P, 'bio/plate.csv': T }), E(agent, agentFiles)], { ...SKb, strict: true }).verdict, 'fail')
+  }
+  // an identical copy in a folder inside, or one at fewer of its sealed paths, or a file it seals there itself: as before
+  const two = { 'plate.csv': P }
+  assert.equal(IQC.auditMany([paired({ ...two, 'backup/plate.csv': P }), E(agent, agentFiles)], SKb).verdict, 'pass')
+  assert.equal(IQC.auditMany([paired({ ...two, 'bio/plate.csv': null }), E(agent, agentFiles)], SKb).verdict, 'review', 'unreadable: not shown to be the same')
+  // a ledger at its own folder (not paired by the caller) is as before
+  assert.equal(IQC.auditMany([E(bio, { 'plate.csv': P, 'bio/plate.csv': 'other' }, { root: '', folderOwn: true }), E(agent, agentFiles)], SKb).verdict, 'pass')
+  // and paired with no subfolder holding its files
+  assert.equal(IQC.auditMany([paired({ 'plate.csv': P, 'bio/other.csv': 'x' }), E(agent, agentFiles)], SKb).verdict, 'pass')
+  // the single-ledger audit, for a folder with no other ledger, the same
+  const one = IQC.audit(bio.v, files({ 'plate.csv': P, 'bio/plate.csv': 'well,signal\nA1,0.1\n' }), { paired: true, ledgerPath: 'store/bio.ledger.jsonl' })
+  assert.equal(one.verdict, 'review')
+  assert.deepEqual(codes(one.forReview), ['paired-folder-unsure'])
+  assert.equal(one.forReview[0].items[0], 'bio holds files at 1 of the 1 sealed path (the audited folder holds 1), 1 with other bytes than sealed (bio/plate.csv): if store/bio.ledger.jsonl seals bio, it changed since it was sealed. Audit that folder with it: iqc audit <folder>/bio --ledger store/bio.ledger.jsonl.')
+  assert.equal(one.summary, 'Review: 1 ledger was paired with a folder that may not be the one it seals. Each is recorded below.')
+  assert.equal(IQC.audit(bio.v, files({ 'plate.csv': P, 'bio/plate.csv': 'other' })).verdict, 'pass', 'not paired: as before')
+  assert.equal(IQC.audit(bio.v, files({ 'plate.csv': P, 'bio/plate.csv': P }), { paired: true }).verdict, 'pass', 'an identical copy')
+})
+
+test('N2 (round 2): fewer of the sealed paths in a folder inside, or sealed paths under a folder, do not count', async () => {
+  const st = await ledger('n2-many', inst('bio-line-2', [['plate.csv', P], ['b.csv', 'b'], ['run1/plate.csv', 'r']]))
+  const paired = (f) => E(st, f, { root: '', label: 'lab', folderOwn: true, paired: true })
+  const all = { 'plate.csv': P, 'b.csv': 'b', 'run1/plate.csv': 'r' }
+  // run1/plate.csv is a file it seals: not a sign that run1 is its folder
+  assert.equal(IQC.auditMany([paired(all)]).verdict, 'pass')
+  // one of three sealed paths in old/, with other bytes: the folder holds more of them
+  assert.equal(IQC.auditMany([paired({ ...all, 'old/plate.csv': 'older' })]).verdict, 'pass')
+  // as many in bio/ as at the top, and one of them changed: review
+  const r = IQC.auditMany([paired({ ...all, 'bio/plate.csv': P, 'bio/b.csv': 'B', 'bio/run1/plate.csv': 'r' })])
+  assert.deepEqual(codes(r.forReview), ['paired-folder-unsure'])
+  assert.match(r.forReview[0].items[0], /^bio holds files at 3 of the 3 sealed paths \(the audited folder holds 3\), 1 with other bytes than sealed \(bio\/b\.csv\): if ledger [0-9a-f]{32} seals bio, it changed since it was sealed\. Audit that folder with it: iqc audit <folder>\/bio --ledger <file>\.$/)
+})
+
 test('N3: a pin file with no pin lines fails, and the no-pinned-head note still shows', () => {
   for (const text of ['', '\n\n', '# heads\n\n   \n# none yet\n', []]) {
     const r = IQC.auditMany(lab(), { pinLines: text, stationKeys: [bio.keyId] })
@@ -493,6 +538,10 @@ test('N6: a pinned ledger that is not found is one problem per ledger id, naming
   assert.equal(r.expectations.pins[0].message, r.problems[0].message)
   assert.equal(r.counts.pinsMissing, 2, 'pin lines')
   assert.equal(r.counts.pinLedgersMissing, 1, 'ledger ids')
+  // a listed station key whose ledger is not found (renamed so that no audit finds it) names the rename and --ledger too
+  const sk = IQC.auditMany(lab(), { stationKeys: [bio.keyId, '0123456789abcdef'] }).problems
+  assert.deepEqual(codes(sk), ['station-key-not-found'])
+  assert.equal(sk[0].message, `No audited ledger is signed with the station key 0123456789abcdef: the key is not that station's, or the station's ledger was not included. Its ledger file is not where an audit finds one (ImmutableQC/ledger.jsonl in the folder it seals, or a file named *.ledger.jsonl): it was renamed or moved, deleted, or started over. Give a renamed one, or one kept elsewhere, with --ledger <file> (in the app, drop it with the folder). The keys found: ${bio.keyId} (bio) and ${agent.keyId} (analysis-server).`)
 })
 
 test('N4 (open, for the founder): a restart pinned into the same pin file still fails, as a shared pin file does', async () => {

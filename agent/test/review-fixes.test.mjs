@@ -347,6 +347,92 @@ for (const [name, entry] of ENTRIES) {
         }
       } finally { W.cleanup() }
     })
+
+    test('N2: a ledger given in an ImmutableQC folder outside the audited folder is audited against that folder, never the one it sits in', async () => {
+      const W = workspace()
+      try {
+        // the ledger kept in a store of ledgers (an ImmutableQC folder elsewhere): an honest folder passes
+        const store = join(W.dir, 'store')
+        mkdirSync(join(store, 'ImmutableQC'), { recursive: true })
+        put(join(W.data, 'a.csv'), 'a\n')
+        put(join(W.data, 'b.csv'), 'b\n')
+        assert.equal((await run(entry, ['seal', W.data, '--ledger', join(store, 'ImmutableQC'), ...FAST], { home: W.home })).code, 0)
+        let r = await run(entry, ['audit', W.data, '--ledger', join(store, 'ImmutableQC')], { home: W.home })
+        assert.equal(r.code, 0, r.out)
+        writeFileSync(join(W.data, 'a.csv'), 'AA\n')
+        r = await run(entry, ['audit', W.data, '--ledger', L(store)], { home: W.home })
+        assert.equal(r.code, 1, r.out)
+        assert.match(r.stdout, /a\.csv changed since it was sealed/)
+        // a full backup of the folder (its files and its ledger) given while the folder was tampered with: the folder is
+        // checked, not the backup
+        const data2 = join(W.dir, 'data2'), backup = join(W.dir, 'backup', 'data2')
+        put(join(data2, 'x.csv'), 'x\n')
+        put(join(data2, 'y.csv'), 'y\n')
+        assert.equal((await run(entry, ['seal', data2, ...FAST], { home: W.home })).code, 0)
+        put(join(backup, 'x.csv'), 'x\n')
+        put(join(backup, 'y.csv'), 'y\n')
+        mkdirSync(join(backup, 'ImmutableQC'))
+        writeFileSync(L(backup), readFileSync(L(data2)))
+        rmSync(join(data2, 'ImmutableQC'), { recursive: true })
+        writeFileSync(join(data2, 'x.csv'), 'tampered\n')
+        r = await run(entry, ['audit', data2, '--ledger', L(backup), '--json', '-'], { home: W.home })
+        assert.equal(r.code, 1, r.stdout.slice(0, 2000))
+        assert.deepEqual(json(r).problems.map((p) => [p.code, p.path]), [['changed', 'x.csv']])
+        // none of its files is left in the folder: one clear problem, never a pass on the backup
+        rmSync(join(data2, 'x.csv'))
+        rmSync(join(data2, 'y.csv'))
+        put(join(data2, 'other.csv'), 'o\n')
+        r = await run(entry, ['audit', data2, '--ledger', L(backup), '--json', '-'], { home: W.home })
+        assert.equal(r.code, 1, r.stdout.slice(0, 2000))
+        assert.deepEqual(json(r).problems.map((p) => p.code), ['ledger-not-paired'])
+        assert.ok(json(r).problems[0].message.includes(`--ledger ${L(backup)}`), json(r).problems[0].message)
+        // a folder inside the one the ledger sits in is checked as part of that folder, as before
+        put(join(backup, 'sub', 's.csv'), 's\n')
+        assert.equal((await run(entry, ['audit', join(backup, 'sub'), '--ledger', L(backup)], { home: W.home })).code, 0)
+      } finally { W.cleanup() }
+    })
+
+    test('N1 (round 2): iqc review signs off a step of the current ledger when an older backup of it is found first', async () => {
+      const W = await lab(entry)
+      try {
+        assert.equal((await rec(entry, W, ['--in', join(W.ag, 'in.csv'), '--out', join(W.ag, 'out.csv')])).code, 0)
+        // a full backup of the lab, taken now, that sorts first; then a second step
+        const backup = join(W.lab, '0-backup', 'ag')
+        mkdirSync(join(backup, 'ImmutableQC'), { recursive: true })
+        writeFileSync(L(backup), readFileSync(L(W.ag)))
+        put(join(backup, 'in.csv'), 'well,od\nA1,0.482\n')
+        put(join(backup, 'out.csv'), 'mean,1\n')
+        put(join(W.ag, 'out2.csv'), 'mean,2\n')
+        assert.equal((await rec(entry, W, ['--in', join(W.ag, 'in.csv'), '--out', join(W.ag, 'out2.csv')])).code, 0)
+        const n2 = recordsOf(L(W.ag)).filter((x) => x.kind === 'step')[1].n
+        const r = await run(entry, ['review', `${idOf(L(W.ag))}:${n2}`, '--reviewer', 'J. Rivera', '--decision', 'approved', '--search', W.lab], { home: W.home, cwd: W.lab })
+        assert.equal(r.code, 0, r.out)
+      } finally { W.cleanup() }
+    })
+
+    test('N2 (round 2): a copy of the sealed original at the top of the lab folder does not hide a changed station file', async () => {
+      const W = workspace()
+      try {
+        const labDir = join(W.dir, 'lab'), st = join(labDir, 'bio'), kept = join(W.dir, 'store', 'bio.ledger.jsonl')
+        put(join(st, 'plate.csv'), 'well,signal\nA1,0.9\n')
+        assert.equal((await run(entry, ['seal', st, '--ledger', kept, ...FAST], { home: W.home })).code, 0)
+        put(join(labDir, 'plate.csv'), 'well,signal\nA1,0.9\n')
+        writeFileSync(join(st, 'plate.csv'), 'well,signal\nA1,0.1\n')
+        // with an agent ledger in the lab folder (several ledgers) and without one (the single-ledger audit)
+        for (const withAgent of [false, true]) {
+          if (withAgent) { put(join(labDir, 'work', 'out.csv'), 'o\n'); assert.equal((await run(entry, ['record', '--root', join(labDir, 'work'), '--actor', 'bot', '--action', 'A step', '--out', join(labDir, 'work', 'out.csv')], { home: W.home })).code, 0) }
+          const r = await run(entry, ['audit', labDir, '--ledger', kept, '--json', '-'], { home: W.home })
+          assert.equal(r.code, 3, r.stdout.slice(0, 2000))
+          assert.ok(json(r).forReview.map((g) => g.code).includes('paired-folder-unsure'), r.stdout.slice(0, 2000))
+          assert.match(json(r).forReview.find((g) => g.code === 'paired-folder-unsure').items[0], /bio holds files at 1 of the 1 sealed path .*\(bio\/plate\.csv\): if .*bio\.ledger\.jsonl seals bio/)
+        }
+        // the station folder itself fails, and an identical copy at the top is no review item
+        assert.equal((await run(entry, ['audit', st, '--ledger', kept], { home: W.home })).code, 1)
+        writeFileSync(join(st, 'plate.csv'), 'well,signal\nA1,0.9\n')
+        const r = await run(entry, ['audit', labDir, '--ledger', kept, '--json', '-'], { home: W.home })
+        assert.ok(!json(r).forReview.some((g) => g.code === 'paired-folder-unsure'), r.stdout.slice(0, 2000))
+      } finally { W.cleanup() }
+    })
   })
 }
 

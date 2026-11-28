@@ -88,10 +88,10 @@
 <h2 id="s3-h"><span class="no">3</span>Run it</h2>
 <div class="body">
 <p>Download <a href="download/iqc.mjs">iqc.mjs</a> (0.1.0), check its <span class="nw">SHA-256</span>, then run it. Its <span class="nw">SHA-256</span> is:</p>
-<p><code class="sha">326c3c87bdd5771d1d638c5f9f41f9d7e52fb5639ece3b85ced7c57210476509</code></p>
+<p><code class="sha">f6e0be774f43117396788eb18b4351d5272da124541b247e076c167b556b7b77</code></p>
 <pre class="json" tabindex="0" role="group" aria-label="Download and check (scrolls sideways)"><code>curl -fsSO https://immutableqc.com/download/iqc.mjs
-echo "326c3c87bdd5771d1d638c5f9f41f9d7e52fb5639ece3b85ced7c57210476509  iqc.mjs" | sha256sum -c -        # Linux: prints OK, or fails
-echo "326c3c87bdd5771d1d638c5f9f41f9d7e52fb5639ece3b85ced7c57210476509  iqc.mjs" | shasum -a 256 -c -    # macOS: prints OK, or fails
+echo "f6e0be774f43117396788eb18b4351d5272da124541b247e076c167b556b7b77  iqc.mjs" | sha256sum -c -        # Linux: prints OK, or fails
+echo "f6e0be774f43117396788eb18b4351d5272da124541b247e076c167b556b7b77  iqc.mjs" | shasum -a 256 -c -    # macOS: prints OK, or fails
 certutil -hashfile iqc.mjs SHA256                 # Windows: compare it with the line above</code></pre>
 <p>If the two differ, do not run the file. Only once the check passes:</p>
 <pre class="json" tabindex="0" role="group" aria-label="Run it (scrolls sideways)"><code>node iqc.mjs help</code></pre>

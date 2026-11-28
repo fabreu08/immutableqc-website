@@ -49,5 +49,9 @@ after the founder or the lead approves it.
   `llms-full.txt` print the download's SHA-256, and `node site/build.mjs --check` fails until they match.
 - 2026-11-28 · When every finding in a round fails on the same check, suspect the checks step first: the lead reruns
   the checks by hand before any retry (the first fix loop spent a full retry round on a checks-step bug).
+- 2026-11-28 · After editing a saved workflow, launch it with `scriptPath: ".claude/workflows/<name>.js"`, never by
+  name: a launch by name ran the copy loaded at session start and spent a full fix round the lead had meant to skip.
+- 2026-11-28 · Before launching a fix loop on findings whose fixes are already in the tree, run the checks by hand and
+  send only the unverified findings; two loops on 10 findings cost about 2.4M agent tokens, mostly on repeated checks.
 - 2026-11-27 · A retry carries the reason the last attempt failed. A finding that fails twice goes to the founder's
   list (`needs-founder` in the run report) and no agent touches it again in that run.

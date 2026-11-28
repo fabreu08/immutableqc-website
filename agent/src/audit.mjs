@@ -64,10 +64,13 @@ const relLabel = (base, abs) => { const r = relative(base, abs); return r && !r.
 // elsewhere (given with --ledger, or found as a *.ledger.jsonl) that seals files or holds agent steps is paired with the
 // folder, whatever its file name or the order of the --ledger options: it is audited against the folder. A ledger that
 // seals files pairs only when a file it seals is in the folder (outside the other ledgers' folders); one that does not
-// is unpaired, and core makes that the problem ledger-not-paired, never a wrong root (N2, N6). A copy of a ledger that
+// is unpaired, and core makes that the problem ledger-not-paired, never a wrong root (N2, N6); one that pairs is
+// marked paired, and core puts it to review when a folder inside may be the one it seals. A copy of a ledger that
 // has its own folder here (the same ledger id) is never paired: core checks it as a copy. A ledger with nothing but
-// reviews and sessions has no file root. Every other ledger given by path has the root it sits in
-// (ImmutableQC/ledger.jsonl) or none, and core says "files not checked" about a ledger that seals files and has no folder.
+// reviews and sessions has no file root. A ledger given in an ImmutableQC folder apart from the folder (neither inside
+// it nor holding it) is kept elsewhere when the folder has no ledger of its own. Every other ledger given by path has the
+// root it sits in (ImmutableQC/ledger.jsonl) or none, and core says "files not checked" about a ledger that seals files
+// and has no folder.
 export async function ledgersOf(root, ledgerOpts = [], { pinFile = null, out = null } = {}) {
   const given = ledgerOpts.map((p) => { let a = resolve(p); try { if (statSync(a).isDirectory()) a = join(a, 'ledger.jsonl') } catch { /* checked below */ } return a })
   for (const a of given) if (!existsSync(a)) throw new UserError(`No ledger at ${a} (given with --ledger).`, EXIT_USAGE)
@@ -94,6 +97,10 @@ export async function ledgersOf(root, ledgerOpts = [], { pinFile = null, out = n
   }
   // pair a ledger kept elsewhere with the folder (by what it holds, not by its name or position)
   if (!list.some((e) => e.isFolderOwn)) {
+    // one given in an ImmutableQC folder apart from the audited folder (a store of ledgers, a backup) is kept elsewhere
+    // too: never audited against the folder it sits in, which is not the one audited (N2). One whose folder holds the
+    // audited folder keeps it.
+    for (const e of list) if (e.given && e.rootAbs && e.rootAbs !== root && !inside(root, e.rootAbs) && !inside(e.rootAbs, root)) Object.assign(e, { rootAbs: null, own: null })
     for (const e of list) e.read ||= await readEntry(e, out)
     const idOf = (e) => (e.read.verified.header ? e.read.verified.header.ledgerId : null)
     const rootedIds = new Set(list.filter((e) => e.rootAbs).map(idOf).filter(Boolean))
@@ -122,7 +129,7 @@ export async function ledgersOf(root, ledgerOpts = [], { pinFile = null, out = n
     }
     if (pick) {
       const L = locate(root, pick.abs)
-      Object.assign(pick, { rootAbs: root, own: new Set(L.own), lockPath: L.lockPath, isFolderOwn: true })
+      Object.assign(pick, { rootAbs: root, own: new Set(L.own), lockPath: L.lockPath, isFolderOwn: true, paired: true })
     }
   }
   // each folder's files leave out the other ledgers' folders and files inside it (core marks sealed paths there
@@ -169,7 +176,7 @@ export async function auditLedgers(list, opts, { out, folder, pinLines } = {}) {
         for (const [p] of f.walk.ambiguous) out.note(`Not checked: more than one file is named ${e.label}/${displayPath(p)}, in different Unicode forms (NFC and NFD).`)
       }
     }
-    entries.push({ verified: r.verified, root: e.rootAbs ? e.label : null, files, label: e.label, ledgerPath: e.ledgerPath, nested: e.nested || [], folderOwn: !!e.isFolderOwn, unpaired: !!e.unpaired })
+    entries.push({ verified: r.verified, root: e.rootAbs ? e.label : null, files, label: e.label, ledgerPath: e.ledgerPath, nested: e.nested || [], folderOwn: !!e.isFolderOwn, unpaired: !!e.unpaired, paired: !!e.paired })
   }
   return auditMany(entries, {
     expectHeads: opts['expect-head'] && opts['expect-head'].length ? opts['expect-head'] : undefined,
@@ -215,7 +222,7 @@ export async function runAudit({ folder, opts, out, stdout = process.stdout }) {
       for (const [p] of w.ambiguous) out.note(`Not checked: more than one file is named ${displayPath(p)}, in different Unicode forms (NFC and NFD).`)
       report = audit(v, files, {
         expectHead: eh[0] ? { n: eh[0].n, h: eh[0].h } : undefined, expectKeyId: ek[0], allowChanges: opts['allow-changes'] || [], strict: !!opts.strict,
-        where: 'command line', tool: AGENT, ignore: opts.ignore, folder: shownFolder,
+        where: 'command line', tool: AGENT, ignore: opts.ignore, folder: shownFolder, paired: !!e.paired, ledgerPath: e.ledgerPath,
       })
       single = e
     }

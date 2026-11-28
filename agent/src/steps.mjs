@@ -265,8 +265,13 @@ export async function runReview({ subjects, opts, out, stdout }) {
   const loc = locate(cwd, ledgerFile)
   const pin = pinFileFor(opts, out, loc)
   const ledgers = await labLedgers(searchDirs)
+  // each ledger id resolves to its longest copy, not to an older backup that is found first (N1)
   const byId = new Map()
-  for (const L of ledgers) if (L.verified.header && !byId.has(L.verified.header.ledgerId)) byId.set(L.verified.header.ledgerId, L)
+  for (const L of ledgers) {
+    if (!L.verified.header) continue
+    const o = byId.get(L.verified.header.ledgerId)
+    if (!o || L.verified.goodCount > o.verified.goodCount) byId.set(L.verified.header.ledgerId, L)
+  }
   const resolved = []
   for (const w of wanted) {
     if (w.n === 0) throw new UserError(`${w.text}: record 0 is the ledger's header; name a record (1 or more).`, EXIT_USAGE)

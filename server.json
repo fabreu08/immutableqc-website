@@ -13,7 +13,7 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/fabreu08/immutableqc-website/releases/download/v0.1.0/immutableqc-0.1.0.mcpb",
-      "fileSha256": "8083195f1a278c9df1f8ce1bcd85c31b5cc45df3a189ad0dd13df38bb5c81388",
+      "fileSha256": "a474d1177596e3ef206fbaa1909a3992ef0499dbce414a3a1193dbec9a023cdb",
       "transport": {
         "type": "stdio"
       }

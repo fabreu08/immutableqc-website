@@ -54,14 +54,16 @@
 //   extendVerified(verified, records) -> verified   updated in place after appending records (no re-verification)
 //   planSeal(verified, files, {mode: 'first'|'watch'|'unwatched', station, observedAt, ignore}) -> [{kind, f, ctx?}]
 //   audit(verified, files|null, {expectHead, expectKeyId, allowChanges, strict, auditedAt, where: 'browser'|'command
-//         line', tool, ignore, folder}) -> report       (section 3.8; JSON.stringify(report) is the machine-readable form)
-//   auditMany([{verified, root?, files?, label?, ledgerPath?, nested?, folderOwn?, unpaired?}], {expectHeads,
+//         line', tool, ignore, folder, paired, ledgerPath}) -> report       (section 3.8; JSON.stringify(report) is the
+//         machine-readable form). paired, ledgerPath: as auditMany's entries take them.
+//   auditMany([{verified, root?, files?, label?, ledgerPath?, nested?, folderOwn?, unpaired?, paired?}], {expectHeads,
 //         expectKeyIds, stationKeys, reviewerKeys, allowChanges, pinLines, strict, auditedAt, where, tool, ignore, folder,
 //         maxDepth}) -> report   (addendum C; see "report (auditMany)" below). nested: paths under root that belong to
 //         other ledgers (discoverLedgers' nested; left out of this ledger's audit). folderOwn: the audited folder's own
 //         ledger (also any entry with root ''): an expected head with no ledger id binds to it when several are audited.
 //         unpaired: no root, as none of its files is in the folder the caller would pair it with, at its sealed path
-//         and size (ledger-not-paired).
+//         and size (ledger-not-paired). paired: a ledger kept elsewhere that the caller paired with this folder by
+//         the files it seals (paired-folder-unsure when a folder inside may be the one it seals).
 //         stationKeys, reviewerKeys: key ids (16 hex; throws otherwise), see the rules below. pinLines given with no
 //         pin line: pin-file-empty.
 //   discoverLedgers(relativePaths) -> [{ledgerPath, root, nested?}]   the ledgers in a dropped or walked folder (addendum C)
@@ -114,7 +116,8 @@
 //   ledger whose key is not in expectKeyIds; the message lists the keys found), station-key-not-found,
 //   ledger-not-paired, pin, pin-ledger-missing (per ledger id that pins name and no audited ledger has), pin-unreadable,
 //   pin-file-empty, ledger-not-pinned (pins or pinned heads hold for other ledgers, and none names the folderOwn one));
-//   forReview (files-not-checked, not-checked, outputs-not-checked, duplicate-ledger, sealed-more-than-once, removed,
+//   forReview (files-not-checked, paired-folder-unsure (a paired ledger: a folder inside holds files at as many of its
+//   sealed paths, some with other bytes), not-checked, outputs-not-checked, duplicate-ledger, sealed-more-than-once, removed,
 //   station-keys-not-listed (an item per key counted), untraced-input, no-inputs, step-cycle, input-changed-after-use,
 //   review-rejected, review-question); notes (each ledger's, awaiting-review, review-unknown-ledger, unexpected-key (one ledger),
 //   reviewer-keys-not-listed, review-unlisted-key, no-pinned-head (each ledger no pin or expected head covers));
@@ -1382,7 +1385,7 @@ function _changeReview(verified, allow, ledgerId, skip = () => false) {
 
 // many (auditMany only): {covered: paths (step inputs and outputs of this ledger) that are not listed as "not sealed",
 // nested: paths under the root that belong to other ledgers}; auditMany adds files-not-checked and no-pinned-head itself.
-function _auditOne(verified, files, { expectHead, expectKeyId, allowChanges, strict = false, auditedAt, where = 'command line', tool, ignore, folder } = {}, many = null) {
+function _auditOne(verified, files, { expectHead, expectKeyId, allowChanges, strict = false, auditedAt, where = 'command line', tool, ignore, folder, paired = false, ledgerPath = null } = {}, many = null) {
   const present = _fileMap(files)
   const checked = present !== null
   const ig = ignoreMatcher(ignore)
@@ -1488,6 +1491,8 @@ function _auditOne(verified, files, { expectHead, expectKeyId, allowChanges, str
   if (unread.length) forReview.push({ code: 'not-checked', message: `${_plural(unread.length, 'sealed file is', 'sealed files are')} present but could not be checked (unreadable, or another name in a different Unicode form maps to ${unread.length === 1 ? 'it' : 'them'}).`, count: unread.length, items: unread, records: [] })
   const live = [...verified.files.values()].filter((e) => e.latest.kind === 'file' && !skipped.has(e.path)).length
   if (!checked && !many && live) forReview.push({ code: 'files-not-checked', message: `The ledger seals ${_plural(live, 'file', 'files')}, but no folder was checked against it.`, count: 1, items: [`the ledger seals ${_plural(live, 'file', 'files')}, but no folder was checked against it`], records: [] })
+  const pf = paired && !many ? _pairedFolder(verified, present, ig) : null
+  if (pf) forReview.push({ code: 'paired-folder-unsure', message: _PAIRED_TEXT(1), count: 1, items: [_pairedItem(pf, ledgerPath, ledgerPath || (ledgerId ? `ledger ${ledgerId}` : 'the ledger'))], records: [] })
 
   // notes
   const note = (code, message, items) => notes.push({ code, message, count: items.length, items })
@@ -1592,6 +1597,37 @@ function _joinList(parts) {
   return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
+// N2: a ledger the caller paired with a folder by its files may be checked against the wrong folder when a folder
+// inside holds files at as many of its sealed paths, some with other bytes (originals copied to the top hide a changed
+// file in the folder it seals). Paths it seals, identical copies and folders with fewer of its paths do not count.
+function _pairedFolder(verified, present, ig, nested = []) {
+  if (!present) return null
+  const live = new Map()
+  for (const e of verified.files.values()) if (e.latest.kind === 'file' && !isNeverDataPath(e.path)) live.set(e.path, e.latest)
+  if (!live.size) return null
+  const at = [...live.keys()].filter((p) => present.has(p)).length
+  const by = new Map()
+  for (const [p, x] of present) {
+    if (verified.files.has(p) || isNeverDataPath(p) || ig(p) || nested.some((d) => p === d || p.startsWith(d + '/'))) continue
+    for (let i = p.indexOf('/'); i > 0; i = p.indexOf('/', i + 1)) {
+      const s = live.get(p.slice(i + 1))
+      if (!s) continue
+      let c = by.get(p.slice(0, i))
+      if (!c) by.set(p.slice(0, i), (c = { n: 0, differ: [] }))
+      c.n++
+      if (!x || x.sha256 !== s.sha256 || x.bytes !== String(s.bytes)) c.differ.push(p)
+    }
+  }
+  const qs = [...by].filter(([, c]) => c.n >= at && c.differ.length).sort((a, b) => b[1].n - a[1].n || b[1].differ.length - a[1].differ.length || (a[0] < b[0] ? -1 : 1))
+  return qs.length ? { d: qs[0][0], c: qs[0][1], at, live: live.size, qs } : null
+}
+function _pairedItem({ d, c, at, live, qs }, ledgerPath, name) {
+  const shown = c.differ.slice(0, 3).join(', ') + (c.differ.length > 3 ? ` and ${formatCount(c.differ.length - 3)} more` : '')
+  const also = qs.length > 1 ? ` ${_plural(qs.length - 1, 'other folder holds', 'other folders hold')} them too: ${_joinList(qs.slice(1, 4).map((q) => q[0]))}${qs.length > 4 ? ' and more' : ''}.` : ''
+  return `${d} holds files at ${formatCount(c.n)} of the ${_plural(live, 'sealed path', 'sealed paths')} (the audited folder holds ${formatCount(at)}), ${formatCount(c.differ.length)} with other bytes than sealed (${shown}): if ${name} seals ${d}, ${c.differ.length === 1 ? 'it changed since it was' : 'they changed since they were'} sealed. Audit that folder with it: iqc audit <folder>/${_shellArg(d) || '<subfolder>'} --ledger ${_shellArg(ledgerPath) || '<file>'}.${also}`
+}
+const _PAIRED_TEXT = (k) => `${_plural(k, 'ledger was', 'ledgers were')} paired with the audited folder by the files ${k === 1 ? 'it seals' : 'they seal'}, while a folder inside holds files at as many of ${k === 1 ? 'its' : 'their'} sealed paths, some of them with other bytes: that folder may be the one ${k === 1 ? 'it seals' : 'they seal'}.`
+
 // the phrase of one group for review, in a verdict sentence
 const _REVIEW_PHRASE = {
   'sealed-more-than-once': (k) => `${_plural(k, 'file was', 'files were')} changed after ${k === 1 ? 'it was' : 'they were'} first sealed`,
@@ -1606,6 +1642,7 @@ const _REVIEW_PHRASE = {
   'outputs-not-checked': (k) => `${_plural(k, 'agent output', 'agent outputs')} could not be checked`,
   'no-inputs': (k) => `${_plural(k, 'agent step names', 'agent steps name')} no inputs`,
   'duplicate-ledger': (k) => `${_plural(k, 'ledger is a copy', 'ledgers are copies')} of another ledger (the same ledger id)`,
+  'paired-folder-unsure': (k) => `${_plural(k, 'ledger was', 'ledgers were')} paired with a folder that may not be the one ${k === 1 ? 'it seals' : 'they seal'}`,
   'station-keys-not-listed': (k) => `inputs were counted as measured from ${_plural(k, 'key', 'keys')} not listed with --station-key`,
 }
 function _reviewSentence(groups) {
@@ -1770,7 +1807,7 @@ export function auditMany(entries, opts = {}) {
     const nested = Array.isArray(en.nested) ? en.nested.filter((x) => typeof x === 'string' && x !== '').map((x) => x.replace(/\/+$/, '')) : []
     const folderOwn = en.folderOwn === true || en.root === ''
     const files = _fileMap(en.files == null ? null : en.files)
-    return { li, v, H, ledgerId, station, root, label, nested, folderOwn, files, unpaired: en.unpaired === true && files === null, ledgerPath: typeof en.ledgerPath === 'string' ? en.ledgerPath : null, good: v.records.slice(0, v.goodCount), steps: [], copyOf: null }
+    return { li, v, H, ledgerId, station, root, label, nested, folderOwn, files, unpaired: en.unpaired === true && files === null, paired: en.paired === true && files !== null, ledgerPath: typeof en.ledgerPath === 'string' ? en.ledgerPath : null, good: v.records.slice(0, v.goodCount), steps: [], copyOf: null }
   })
   const pre = (L) => (many ? `${L.label}: ` : '')
   const recRef = (L, n) => ({ ledgerId: L.ledgerId, ledger: L.li, n })
@@ -2136,6 +2173,11 @@ export function auditMany(entries, opts = {}) {
       problems.push({ code: 'ledger-not-paired', ledgerId: L.ledgerId, ledger: L.li, message: `${L.label} seals ${_plural(k, 'file', 'files')}, none of them in the audited folder at its sealed path and size, so no folder was checked against it: it was renamed or moved from the folder it seals, or its files were removed or changed. Audit that folder with it: iqc audit <folder> --ledger ${_shellArg(L.ledgerPath || L.label) || '<file>'}.`, records: [] })
     } else if (k) add(forReview, 'files-not-checked', null, `${L.label} seals ${_plural(k, 'file', 'files')}, but no folder was checked against it`, [])
   }
+  // N2: a paired ledger that may be checked against the wrong folder (_pairedFolder): for review, never a pass
+  for (const L of Ls) {
+    const pf = L.paired ? _pairedFolder(L.v, L.files, igAll, L.nested) : null
+    if (pf) add(forReview, 'paired-folder-unsure', null, pre(L) + _pairedItem(pf, L.ledgerPath, L.ledgerPath || (L.ledgerId ? `ledger ${L.ledgerId}` : L.label)), [])
+  }
   for (const s of S) {
     for (const o of s.outs) {
       if (o.state === 'changed') {
@@ -2251,7 +2293,7 @@ export function auditMany(entries, opts = {}) {
   // station keys: each must sign an audited ledger (as an expected key)
   for (const want of stationKeys || []) {
     if (Ls.some((L) => L.v.keyId === want)) continue
-    problems.push({ code: 'station-key-not-found', message: `No audited ledger is signed with the station key ${want}: the station's ledger was not included, or the key is not that station's. The keys found: ${keysFound()}.`, records: [] })
+    problems.push({ code: 'station-key-not-found', message: `No audited ledger is signed with the station key ${want}: the key is not that station's, or the station's ledger was not included. ${_GONE_TEXT} The keys found: ${keysFound()}.`, records: [] })
   }
   let pinFails = 0, pinsMissing = 0
   const pins = parsePinLines(pinLines == null ? [] : pinLines)
@@ -2332,12 +2374,13 @@ export function auditMany(entries, opts = {}) {
     'files-not-checked': (k) => (k === 1 ? 'A ledger seals files, but no folder was checked against it.' : `${formatCount(k)} ledgers seal files, but no folder was checked against them.`),
     'outputs-not-checked': (k) => `${_plural(k, 'agent output is', 'agent outputs are')} present but could not be read, so ${k === 1 ? 'it was' : 'they were'} not checked.`,
     'no-inputs': (k) => `${_plural(k, 'agent step names', 'agent steps name')} no inputs: ${k === 1 ? 'its' : 'their'} outputs trace to nothing measured (a reviewer's approval clears this).`,
+    'paired-folder-unsure': _PAIRED_TEXT,
     'duplicate-ledger': (k) => `${_plural(k, 'ledger has', 'ledgers have')} the same ledger id as another one audited: a copy of the same ledger (each pin and pinned head is checked against every copy but a copy of the ledger alone, and an older copy is not a cut when another copy holds the pin and its files).`,
     'station-keys-not-listed': () => `Inputs count as measured because a ledger here sealed them, and no station keys were listed (keys counted: ${_joinList([...measuredKeys].map(([k, e]) => `${k} (${e.station})`))}), so any key counts, even one an agent made to seal an input it invented. A reviewer's approval does not clear this: audit again with --station-key <key id> for each instrument (in the app, Station keys).`,
   }
   for (const g of notes) if (NOTE_TEXT[g.code]) g.message = NOTE_TEXT[g.code](g.count)
   for (const g of forReview) if (REVIEW_TEXT[g.code]) g.message = REVIEW_TEXT[g.code](g.count)
-  const ORDER = ['files-not-checked', 'not-checked', 'outputs-not-checked', 'duplicate-ledger', 'sealed-more-than-once', 'removed', 'station-keys-not-listed', 'untraced-input', 'no-inputs', 'step-cycle', 'input-changed-after-use', 'review-rejected', 'review-question']
+  const ORDER = ['files-not-checked', 'paired-folder-unsure', 'not-checked', 'outputs-not-checked', 'duplicate-ledger', 'sealed-more-than-once', 'removed', 'station-keys-not-listed', 'untraced-input', 'no-inputs', 'step-cycle', 'input-changed-after-use', 'review-rejected', 'review-question']
   forReview.sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code))
 
   // counts and verdict

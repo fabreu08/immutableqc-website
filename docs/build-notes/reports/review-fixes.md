@@ -47,11 +47,18 @@ original passed against `--pin-file`). Fixed in the fix round. Round 2: 13 fixed
 3. **`--strict`** fails every audit without a pinned head now (`no-pinned-head` is a note, and strict fails on notes).
 4. `untraced-input` stays a review item after a reviewer approves the step (only `no-inputs` is cleared). Conservative.
 
+## Fixed 2026-11-28 (fix loops; records in `../runs/`)
+Decision 1 (above); a backup copy of a station ledger is `duplicate-ledger` review, not a fail; a ledger kept elsewhere
+is paired with the folder it seals or flagged for review; an empty pin file fails (`pin-file-empty`); the pass sentence
+counts only the steps a key approved, by key; a renamed or moved ledger gives one clear problem. App budget re-pinned
+(core 53.5 to 56.3 KB gzipped; 182 KB, js 92 KB).
+
 ## Still open
-- New, from the re-test: an honest lab with a backup copy of a station ledger fails ("file is missing", INT-9 partly);
-  a station ledger named `*.ledger.jsonl` kept elsewhere is rooted at the audited lab folder; an empty `--pin-file`
-  passes; a pin file shared by several stations makes a single-station audit fail; a pass sentence overclaims approval
-  for downstream steps; a renamed station ledger gives a "missing" list instead of a clear message.
+- **N4, for the founder:** a pin file shared by several stations makes a single-station audit fail. No rule found that
+  also keeps R3: a pin line holds only the ledger id, so a restarted ledger re-pinned into the same file looks like
+  another station's lines. Options: (a, recommended) a repeatable flag naming the ledger ids the audit covers, the
+  folder's own ledger among them (pins of other ids become a note); (b) station name and folder on new pin lines;
+  (c) review instead of fail for that case; (d) docs only: one pin file per station.
 - Not in scope this round (medium/low): INT-9 to INT-13, KEY-3, KEY-4, WS-2 to WS-6, CLI-5, CLI-8 to CLI-15, MCP-2 to
   MCP-9, UX-2 to UX-12, HON-5 to HON-10 (HON-5 and HON-10 partly done by the copy fixes), MISSED-5 (done in core),
   MISSED-8, MISSED-11, MISSED-12, MISSED-14.
