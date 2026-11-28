@@ -7,7 +7,7 @@
 // standard output). Nothing is written to a ledger or a data folder, and no lock is taken.
 import { writeFileSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { resolve, join, relative, isAbsolute, sep, basename, dirname } from 'node:path'
-import { audit, auditMany, renderReportHTML, ignoreMatcher, formatBytes, formatCount, formatHead } from '../../core/immutableqc.mjs'
+import { audit, auditMany, renderReportHTML, ignoreMatcher, formatBytes, formatCount, formatHead, decodePath, isNeverDataPath } from '../../core/immutableqc.mjs'
 import { AGENT, UserError, EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_REVIEW, pool, plural } from './util.mjs'
 import { dataFolder, locate, displayPath, relPathOrNull } from './paths.mjs'
 import { readLedgerSettled } from './ledger.mjs'
@@ -59,12 +59,15 @@ export async function readFolder(root, verified, { ignore = [], own = new Set(),
 const inside = (dir, abs) => { const r = relative(dir, abs); return !!r && r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r) }
 const relLabel = (base, abs) => { const r = relative(base, abs); return r && !r.startsWith('..') && !isAbsolute(r) ? r.split(sep).join('/') : abs }
 
-// The ledgers an audit of `root` covers: [{abs, rootAbs | null, label, ledgerPath, own, nested, lockPath, isFolderOwn, read?}].
-// The folder's own ledger is <root>/ImmutableQC/ledger.jsonl. When there is none, a ledger kept elsewhere (given with
-// --ledger, or found as a *.ledger.jsonl) that seals files or holds agent steps is paired with the folder, whatever its
-// file name or the order of the --ledger options: it is audited against the folder. A ledger with nothing but reviews
-// and sessions has no file root. Every other ledger given by path has the root it sits in (ImmutableQC/ledger.jsonl) or
-// none, and core says "files not checked" about a ledger that seals files and has no folder.
+// The ledgers an audit of `root` covers: [{abs, rootAbs | null, label, ledgerPath, own, nested, lockPath, isFolderOwn,
+// unpaired?, read?}]. The folder's own ledger is <root>/ImmutableQC/ledger.jsonl. When there is none, a ledger kept
+// elsewhere (given with --ledger, or found as a *.ledger.jsonl) that seals files or holds agent steps is paired with the
+// folder, whatever its file name or the order of the --ledger options: it is audited against the folder. A ledger that
+// seals files pairs only when a file it seals is in the folder (outside the other ledgers' folders); one that does not
+// is unpaired, and core makes that the problem ledger-not-paired, never a wrong root (N2, N6). A copy of a ledger that
+// has its own folder here (the same ledger id) is never paired: core checks it as a copy. A ledger with nothing but
+// reviews and sessions has no file root. Every other ledger given by path has the root it sits in
+// (ImmutableQC/ledger.jsonl) or none, and core says "files not checked" about a ledger that seals files and has no folder.
 export async function ledgersOf(root, ledgerOpts = [], { pinFile = null, out = null } = {}) {
   const given = ledgerOpts.map((p) => { let a = resolve(p); try { if (statSync(a).isDirectory()) a = join(a, 'ledger.jsonl') } catch { /* checked below */ } return a })
   for (const a of given) if (!existsSync(a)) throw new UserError(`No ledger at ${a} (given with --ledger).`, EXIT_USAGE)
@@ -91,12 +94,32 @@ export async function ledgersOf(root, ledgerOpts = [], { pinFile = null, out = n
   }
   // pair a ledger kept elsewhere with the folder (by what it holds, not by its name or position)
   if (!list.some((e) => e.isFolderOwn)) {
-    const cand = list.filter((e) => !e.rootAbs)
-    for (const e of cand) e.read = await readEntry(e, out)
+    for (const e of list) e.read ||= await readEntry(e, out)
+    const idOf = (e) => (e.read.verified.header ? e.read.verified.header.ledgerId : null)
+    const rootedIds = new Set(list.filter((e) => e.rootAbs).map(idOf).filter(Boolean))
+    const cand = list.filter((e) => !e.rootAbs && !rootedIds.has(idOf(e)))
     const kinds = (e) => e.read.verified.kinds || {}
     const sealsFiles = (e) => !!(kinds(e).file || kinds(e)['file-removed'])
     const hasSteps = (e) => !!kinds(e).step
-    const pick = cand.find((e) => e.given && sealsFiles(e)) || cand.find(sealsFiles) || cand.find((e) => e.given && hasSteps(e)) || cand.find(hasSteps)
+    // a file it seals is in the folder, outside the other ledgers' folders; in a folder that holds other ledgers (a lab
+    // folder), with the size it was sealed at too, as a file of the same name alone does not show it is that folder
+    // (N2). A ledger whose sealed files were all removed, by recorded removals, or that seals none, pairs as before.
+    const others = list.filter((o) => o.rootAbs).map((o) => o.rootAbs)
+    const fits = (e) => {
+      const live = [...e.read.verified.files.values()].filter((f) => f.latest.kind === 'file' && !isNeverDataPath(f.path))
+      return !live.length || live.some((f) => {
+        let abs
+        try { abs = join(root, ...decodePath(f.path).split('/')) } catch { return false }
+        if (others.some((d) => d === abs || inside(d, abs))) return false
+        try { const st = statSync(abs); return st.isFile() && (!others.length || String(st.size) === String(f.latest.bytes)) } catch { return false }
+      })
+    }
+    const order = [...cand.filter((e) => e.given && sealsFiles(e)), ...cand.filter((e) => !e.given && sealsFiles(e)), ...cand.filter((e) => e.given && !sealsFiles(e) && hasSteps(e)), ...cand.filter((e) => !e.given && !sealsFiles(e) && hasSteps(e))]
+    let pick = null
+    for (const e of order) {
+      if (fits(e)) { pick = e; break }
+      e.unpaired = true
+    }
     if (pick) {
       const L = locate(root, pick.abs)
       Object.assign(pick, { rootAbs: root, own: new Set(L.own), lockPath: L.lockPath, isFolderOwn: true })
@@ -146,7 +169,7 @@ export async function auditLedgers(list, opts, { out, folder, pinLines } = {}) {
         for (const [p] of f.walk.ambiguous) out.note(`Not checked: more than one file is named ${e.label}/${displayPath(p)}, in different Unicode forms (NFC and NFD).`)
       }
     }
-    entries.push({ verified: r.verified, root: e.rootAbs ? e.label : null, files, label: e.label, ledgerPath: e.ledgerPath, nested: e.nested || [], folderOwn: !!e.isFolderOwn })
+    entries.push({ verified: r.verified, root: e.rootAbs ? e.label : null, files, label: e.label, ledgerPath: e.ledgerPath, nested: e.nested || [], folderOwn: !!e.isFolderOwn, unpaired: !!e.unpaired })
   }
   return auditMany(entries, {
     expectHeads: opts['expect-head'] && opts['expect-head'].length ? opts['expect-head'] : undefined,
@@ -171,7 +194,7 @@ export async function runAudit({ folder, opts, out, stdout = process.stdout }) {
   const pinText = readPinFile(opts['pin-file'])
   const list = await ledgersOf(root, opts.ledgers || [], { pinFile: opts['pin-file'] ? resolve(opts['pin-file']) : null })
   if (!list.length) {
-    throw new UserError(`No ledger at ${join(root, 'ImmutableQC', 'ledger.jsonl')}, and none in the folders under it (up to 6 deep). Seal the folder first (iqc seal or iqc watch), give the folder that holds the ledgers, or give a ledger with --ledger <file>.`, EXIT_USAGE)
+    throw new UserError(`No ledger at ${join(root, 'ImmutableQC', 'ledger.jsonl')}, and none in the folders under it (up to 6 deep). Seal the folder first (iqc seal or iqc watch), give the folder that holds the ledgers, or give a ledger with --ledger <file> (for one that was renamed or moved).`, EXIT_USAGE)
   }
   const shownFolder = folder == null ? '.' : folder
   let report, single = null

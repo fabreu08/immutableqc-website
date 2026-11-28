@@ -927,10 +927,14 @@ async function firstLoad(pg, { slow = false, w = 390, h = 844, android = false }
 // adversarial review's critical findings (unchecked files, pins bound to ledgers, station and reviewer keys, no-inputs
 // steps) grew core/immutableqc.mjs from 47.4 KB to 53.5 KB gzipped and the app by 1.1 KB. Measured: 175.3 KB, js 86.9.
 // Pinned with about 2% headroom: total 179 KB, js 89 KB. The way back down: load core only when an audit starts.
+// app/ re-pinned 2026-11-28 (core fixer, review-fix round 2; in that run's report): the re-test fixes (founder decision 1,
+// station-keys-not-listed for review; backup copies of a ledger; ledgers not paired; an empty pin file; the pass
+// sentence by reviewer key) grew core/immutableqc.mjs from 53.5 KB to 56.3 KB gzipped. Measured: 11 requests ·
+// 178.1 KB (js 89.7) against 179 / 89. Pinned with about 2% headroom: total 182 KB, js 92 KB. Same way back down.
 function HAND_BUDGET() {
   return {
     'index.html': { requests: 10, total: 110 * 1024, html: 10 * 1024, css: 19 * 1024, js: 10 * 1024, fonts: 72 * 1024 },
-    'app/': { requests: 13, total: 179 * 1024, html: 6 * 1024, css: 19 * 1024, js: 89 * 1024, fonts: 72 * 1024 },
+    'app/': { requests: 13, total: 182 * 1024, html: 6 * 1024, css: 19 * 1024, js: 92 * 1024, fonts: 72 * 1024 },
   }
 }
 for (const pg of [...DOC_PAGES, ...HAND_PAGES]) {

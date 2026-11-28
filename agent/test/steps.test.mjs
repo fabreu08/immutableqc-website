@@ -11,6 +11,9 @@ const LAB = join(REPO, 'core', 'test', 'fixtures', 'lab')
 const EXPECTED = JSON.parse(readFileSync(join(REPO, 'core', 'test', 'fixtures', 'expected-lab.json'), 'utf8'))
 const lines = (f) => readFileSync(f, 'utf8').split('\n').filter(Boolean)
 const recsOf = (f) => lines(f).slice(1).map((l) => JSON.parse(l))
+// the lab's two instrument keys: without --station-key, measured inputs put a lab audit to review (decision 1)
+const SK = EXPECTED.withStationKeys.stationKeys.flatMap((k) => ['--station-key', k])
+const sentence = (s) => s.replace(/^(?:Pass|Review): /, '').replace(/^./, (c) => c.toUpperCase())
 
 // a copy of the lab, plus agent-2/: a new agent root holding a copy of a measured file (bio-line-2/plate-07.csv)
 function lab() {
@@ -26,20 +29,25 @@ function lab() {
 
 for (const [name, entry] of ENTRIES) {
   describe(`iqc steps (${name})`, { concurrency: false }, () => {
-    test('audit: finds every ledger of the lab fixture; pass, with core\'s summary; --json kind many', async () => {
+    test('audit: finds every ledger of the lab fixture; review without --station-key, pass with it, with core\'s summary; --json kind many', async () => {
       const W = lab()
       try {
-        const r = await run(entry, ['audit', LAB], { home: W.home })
+        const open = await run(entry, ['audit', LAB], { home: W.home })
+        assert.equal(open.code, 3, open.out)
+        assert.equal(EXPECTED.verdict, 'review')
+        assert.ok(open.stdout.startsWith(`REVIEW  ${sentence(EXPECTED.summary)}`), open.stdout)
+        assert.match(open.stdout, /audit again with --station-key <key id> for each instrument/)
+        const r = await run(entry, ['audit', LAB, ...SK], { home: W.home })
         assert.equal(r.code, 0, r.out)
-        assert.equal(EXPECTED.verdict, 'pass')
-        assert.ok(r.stdout.startsWith(`PASS  ${EXPECTED.summary.replace(/^Pass: /, '').replace(/^./, (c) => c.toUpperCase())}`), r.stdout)
+        assert.equal(EXPECTED.withStationKeys.verdict, 'pass')
+        assert.ok(r.stdout.startsWith(`PASS  ${sentence(EXPECTED.withStationKeys.summary)}`), r.stdout)
         for (const l of ['agent-workspace/ImmutableQC/ledger.jsonl', 'bio-line-2/ImmutableQC/ledger.jsonl', 'hplc-3/ImmutableQC/ledger.jsonl', 'reviews/j-rivera.ledger.jsonl']) assert.match(r.stdout, new RegExp(l.replace(/\./g, '\\.')))
-        const j = await run(entry, ['audit', LAB, '--json', '-'], { home: W.home })
+        const j = await run(entry, ['audit', LAB, ...SK, '--json', '-'], { home: W.home })
         assert.equal(j.code, 0, j.stderr)
         const rep = JSON.parse(j.stdout)
         assert.equal(rep.kind, 'many')
         assert.equal(rep.verdict, 'pass')
-        assert.equal(rep.summary, EXPECTED.summary)
+        assert.equal(rep.summary, EXPECTED.withStationKeys.summary)
         assert.equal(rep.ledgers.length, 4)
         // one ledger given with --ledger: the reviewer ledger, from outside the folder audited
         const one = await run(entry, ['audit', join(LAB, 'hplc-3'), '--ledger', join(LAB, 'reviews', 'j-rivera.ledger.jsonl')], { home: W.home })
@@ -140,7 +148,7 @@ for (const [name, entry] of ENTRIES) {
         const r = await run(entry, ['record', '--actor', 'bot', '--action', 'Averaged plate 07', '--in', 'in.csv', '--out', 'out.csv', '--search', '..', '--json', '-'], { home: W.home, cwd: W.a2 })
         assert.equal(r.code, 0, r.out)
         const j = JSON.parse(r.stdout)
-        const before = await run(entry, ['audit', W.lab], { home: W.home })
+        const before = await run(entry, ['audit', W.lab, ...SK], { home: W.home })
         assert.equal(before.code, 0, before.out) // a step awaiting review is not, by itself, an item for review (core's rule)
         const bad = await run(entry, ['review', `${j.ledger.ledgerId}:1:${'b'.repeat(64)}`, '--reviewer', 'J. Doe', '--decision', 'approved'], { home: W.home, cwd: W.lab })
         assert.equal(bad.code, 1, bad.out)
@@ -158,14 +166,15 @@ for (const [name, entry] of ENTRIES) {
         const rv = recsOf(join(W.lab, 'j-doe.ledger.jsonl'))[0]
         assert.equal(rv.kind, 'review')
         assert.equal(rv.f.subjects, `${j.ledger.ledgerId}:1:${j.link}`)
-        const after = await run(entry, ['audit', W.lab, '--json', '-'], { home: W.home })
+        const after = await run(entry, ['audit', W.lab, ...SK, '--json', '-'], { home: W.home })
         assert.equal(after.code, 3, after.stderr)
         const rep = JSON.parse(after.stdout)
         assert.equal(rep.verdict, 'review')
+        assert.deepEqual(rep.forReview.map((g) => g.code), ['review-question'])
         assert.equal(rep.counts.stepsQuestion, 1)
         const ap = await run(entry, ['review', `${j.ledger.ledgerId}:1:${j.link}`, '--reviewer', 'J. Doe', '--decision', 'approved'], { home: W.home, cwd: W.lab })
         assert.equal(ap.code, 0, ap.out)
-        const fin = await run(entry, ['audit', W.lab], { home: W.home })
+        const fin = await run(entry, ['audit', W.lab, ...SK], { home: W.home })
         assert.equal(fin.code, 0, fin.out)
       } finally { W.cleanup() }
     })

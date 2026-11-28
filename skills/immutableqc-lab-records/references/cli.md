@@ -45,8 +45,8 @@ Finds every ledger under the folder, checks each one, re-reads every sealed file
 Exit 0 pass, 3 review, 1 fail, 2 usage or read error. Other options: `--expect-head <ledger id>:<n>:<h>` (a head
 pinned earlier, as the head command prints it), `--expect-key <keyId>`, `--pin-file <file>`, `--station-key <keyId>`,
 `--reviewer-key <keyId>`, `--allow-changes <glob>`, `--ledger <file>`, `--strict`.
-Without `--station-key`, any ledger that holds no agent steps measures, whatever its key, and a note names the keys it
-counted. With it (repeatable), only a ledger signed by a listed key measures, and a listed key that signs no audited
+Without `--station-key`, a lab audit with agent steps cannot pass: it is the review item `station-keys-not-listed`
+(exit 3), which names the keys it counted. With it (repeatable), only a ledger signed by a listed key measures, and a listed key that signs no audited
 ledger fails. Without `--reviewer-key`, an approval counts from any key; with it, only listed keys approve, and a
 rejection or question counts from any key. `--expect-key` fails when no audited ledger has that key, and, with several
 ledgers, when a ledger is signed by a key not listed. A step that names no inputs goes to review. A ledger cut short

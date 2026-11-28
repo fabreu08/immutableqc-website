@@ -1740,6 +1740,8 @@ let G7H = null // the 7h guard, kept for section 7i
       }
     })
     chk(`${f}: every --option a command line uses is in that command's iqc help${badOpts.length ? ` (${[...new Set(badOpts)].join(', ')})` : ''}`, badOpts.length === 0)
+    // D1: without --station-key a lab audit with agent steps is a review item, never a pass with a note
+    chk(`${f}: never says a lab audit passes without --station-key (any key counts, or only a note)`, !/whatever its key[^.]{0,40}(?:measures|counts)|any key counts|any (?:other )?ledger (?:that holds no agent steps )?(?:measures|counts)[^.]{0,60}(?:whatever|note)|adds a note naming the keys|a note names the keys it counted/i.test(t))
     return failed7i
   }
   facts('agents.html', plainOf('agents.html'), { sha: true })

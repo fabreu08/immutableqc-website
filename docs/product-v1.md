@@ -116,7 +116,8 @@ open, and one that does not stop before the next `mcp-started` is an unclean sto
 Every actor keeps its own ledger and key (an instrument station: `file`, `file-removed`, `session`; an agent or pipeline:
 `step`; a human reviewer: `review`), so an agent cannot write an instrument's `file` records into the instrument's
 ledger. Which ledgers count as measurements is decided at audit time by key (3.10: station keys); without listed keys,
-any ledger that holds no step records counts, and the audit says so. The section 3.2 rules apply to every field; lists are encoded so no field holds `|`.
+any ledger that holds no step records would count, so an audit with agent steps cannot pass: it is the review item
+`station-keys-not-listed`. The section 3.2 rules apply to every field; lists are encoded so no field holds `|`.
 - **File reference** (`ref`): `<sha256>:<bytes>:<path>`, where `path` is the encoded path (3.2) relative to the actor's
   root, with `,` also written `%2C`. A ref list is the refs joined by `,`, in the order given, without duplicates; an
   empty list is `-`; at most 1,000 refs. `encodeRef`/`parseRef` and `encodeRefList`/`parseRefList` in core.
@@ -219,7 +220,8 @@ signed by its own key, joined only here, by content; identity is the SHA-256, pa
    sealed").
 2. **Lineage.** `file` record versions are indexed by SHA-256 (measured) only from ledgers signed by a listed station key
    (`stationKeys`, `--station-key`); with none listed, only from ledgers that hold no step records (an agent's own
-   ledger never measures its own inputs), and the note `station-keys-not-listed` names the keys counted. A listed
+   ledger never measures its own inputs), and when a step has a measured input the audit cannot pass: the review item
+   `station-keys-not-listed` names each key counted (a reviewer's approval does not clear it). A listed
    station key that signs no audited ledger fails. Every step output is indexed by SHA-256 (derived). Each input of each
    step is `derived` (the output of the latest step before it: in the same ledger, an earlier record; in another ledger,
    one with `at` no later than the step's; followed even when a station sealed the same bytes, which are still listed),
@@ -250,7 +252,9 @@ signed by its own key, joined only here, by content; identity is the SHA-256, pa
    names the folder's own ledger, that fails too (`ledger-not-pinned`: a ledger started over beside a copy of the pinned
    one). `parsePinLines` and `formatPinLine` in core. Several
    ledgers with one ledger id: each pin and expected head is checked against every copy (a shorter copy fails: "cut,
-   or an older copy"); the copy itself is a review item (`duplicate-ledger`). `expectHeads` take `<ledgerId>:n:h` (as
+   or an older copy", unless it is not the folder's own ledger and holds the first records of a copy that holds the
+   pin and its files: an older copy, such as a backup); the copy itself is a review item (`duplicate-ledger`), and
+   reviews resolve against the folder's own copy, else the longest. `expectHeads` take `<ledgerId>:n:h` (as
    `iqc head` prints it) or `n:h`, which binds to the only ledger, else to the folder's own ledger, else fails ("name
    the ledger id"); never to any ledger. `expectKeyIds`: each must be the key of an audited ledger (else fail); with
    several ledgers, a ledger signed by a key not listed fails (`unexpected-key`, listing the keys found).

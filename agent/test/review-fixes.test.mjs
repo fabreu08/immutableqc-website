@@ -128,16 +128,19 @@ for (const [name, entry] of ENTRIES) {
       } finally { W.cleanup() }
     })
 
-    test('CLI-6, HON-2: --station-key decides which ledgers measure; without it the audit names the keys it counted', async () => {
+    test('CLI-6, HON-2: --station-key decides which ledgers measure; without it the audit is for review, naming the keys it counted', async () => {
       const W = await lab(entry)
       try {
         const real = keyOf(L(W.st))
         const r = await rec(entry, W, ['--in', 'in.csv', '--in', 'invented.csv', '--out', 'out.csv'])
         assert.equal(r.code, 0, r.out)
-        // the forged station counts as measuring when no station key is listed, and the note says so
+        // the forged station counts as measuring when no station key is listed: for review, never a pass (decision 1)
         const open = await run(entry, ['audit', W.lab, '--json', '-'], { home: W.home })
+        assert.equal(open.code, 3, open.stderr)
         const o = json(open)
-        assert.ok(o.notes.some((n) => n.code === 'station-keys-not-listed'), JSON.stringify(o.notes))
+        assert.deepEqual(o.forReview.map((g) => g.code), ['station-keys-not-listed'])
+        assert.ok(o.forReview[0].items.some((x) => x.startsWith(`${keyOf(L(W.forge))} (forge)`)), JSON.stringify(o.forReview))
+        assert.ok(!o.notes.some((n) => n.code === 'station-keys-not-listed'))
         assert.equal(o.counts.untracedInputs, 0)
         // with the real station's key, the invented file is untraced: review, and the reason names the key
         const listed = await run(entry, ['audit', W.lab, '--station-key', real, '--json', '-'], { home: W.home })
@@ -160,7 +163,8 @@ for (const [name, entry] of ENTRIES) {
         assert.equal(json(r2).untracedInputs, 1)
         // the key list is repeatable for --expect-key too (a lab has several keys)
         const keys = ['--expect-key', real, '--expect-key', keyOf(L(W.forge)), '--expect-key', keyOf(L(W.ag))]
-        assert.equal((await run(entry, ['audit', W.lab, ...keys], { home: W.home })).code, 0)
+        const all = json(await run(entry, ['audit', W.lab, ...keys, '--json', '-'], { home: W.home }))
+        assert.deepEqual([all.problems, all.forReview.map((g) => g.code)], [[], ['station-keys-not-listed']])
         const some = await run(entry, ['audit', W.lab, '--expect-key', real], { home: W.home })
         assert.equal(some.code, 1, some.out)
         assert.match(some.stdout, /is signed with key [0-9a-f]{16}, which is not among the expected keys\. The keys found:/)
@@ -284,6 +288,63 @@ for (const [name, entry] of ENTRIES) {
         const m = await run(entry, ['mcp', '--root', W.ag], { home: W.home, cwd: W.ag, input: '' })
         assert.equal(m.code, 2, m.out)
         assert.deepEqual(readdirSync(target), [])
+      } finally { W.cleanup() }
+    })
+
+    test('N1, N2, N3, N6 (re-test 2026-10-30): backups are copies, a ledger kept elsewhere never gets a wrong root, an empty pin file fails', async () => {
+      const W = workspace()
+      try {
+        const lab = join(W.dir, 'lab'), bio = join(lab, 'bio'), hplc = join(lab, 'hplc'), pins = join(W.dir, 'pins.txt')
+        put(join(bio, 'plate.csv'), 'well,od\nA1,0.482\n')
+        put(join(hplc, 'inj.csv'), 'inj,area\n1,1523\n')
+        for (const d of [bio, hplc]) assert.equal((await run(entry, ['seal', d, '--pin-file', pins, ...FAST], { home: W.home })).code, 0)
+        // N1: a backup of a station's ImmutableQC folder alone, and a *.ledger.jsonl copy: a copy for review, never missing
+        mkdirSync(join(lab, 'backup', 'bio', 'ImmutableQC'), { recursive: true })
+        writeFileSync(L(join(lab, 'backup', 'bio')), readFileSync(L(bio)))
+        writeFileSync(join(bio, 'ImmutableQC', 'old.ledger.jsonl'), readFileSync(L(bio)))
+        for (const args of [[lab], [lab, '--pin-file', pins]]) {
+          const r = await run(entry, ['audit', ...args, '--json', '-'], { home: W.home })
+          assert.equal(r.code, 3, r.stdout.slice(0, 2000))
+          const o = json(r)
+          assert.deepEqual([o.problems.map((p) => p.code), o.forReview.map((g) => g.code), o.counts.missing], [[], ['duplicate-ledger'], 0])
+          assert.equal(o.forReview[0].count, 2)
+        }
+        rmSync(join(lab, 'backup'), { recursive: true })
+        // N6: the station's ledger renamed to a *.ledger.jsonl: one clear problem, not a list of missing files
+        rmSync(L(bio))
+        let r = await run(entry, ['audit', lab], { home: W.home })
+        assert.equal(r.code, 1, r.out)
+        assert.doesNotMatch(r.stdout, /is missing/)
+        assert.match(r.stdout, /bio\/ImmutableQC\/old\.ledger\.jsonl seals 1 file, none of them in the audited folder.*renamed or moved.*--ledger bio\/ImmutableQC\/old\.ledger\.jsonl/)
+        // ...and renamed so that no audit finds it: one problem per pinned ledger id, naming a rename and --ledger
+        rmSync(join(bio, 'ImmutableQC', 'old.ledger.jsonl'))
+        r = await run(entry, ['audit', lab, '--pin-file', pins], { home: W.home })
+        assert.equal(r.code, 1, r.out)
+        assert.equal((r.stdout.match(/The pin file names ledger/g) || []).length, 1, r.stdout)
+        assert.match(r.stdout, /it was renamed or moved, deleted, or started over\. Give a renamed one, or one kept elsewhere, with --ledger <file>/)
+        // N2: a station ledger named *.ledger.jsonl kept outside the folder it seals, given to the lab audit
+        const kept = join(W.dir, 'ledgers', 'bio.ledger.jsonl')
+        mkdirSync(join(W.dir, 'ledgers'))
+        assert.equal((await run(entry, ['seal', bio, '--ledger', kept, ...FAST], { home: W.home })).code, 0)
+        r = await run(entry, ['audit', lab, '--ledger', kept, '--json', '-'], { home: W.home })
+        assert.equal(r.code, 1, r.stdout.slice(0, 2000))
+        assert.deepEqual(json(r).problems.map((p) => p.code), ['ledger-not-paired'])
+        assert.equal(json(r).counts.missing, 0, 'never checked against the lab folder')
+        // ...even when the lab folder holds a file of the same name as one it seals (the size differs): no wrong root
+        put(join(lab, 'plate.csv'), 'not the plate\n')
+        r = await run(entry, ['audit', lab, '--ledger', kept, '--json', '-'], { home: W.home })
+        assert.deepEqual([r.code, json(r).problems.map((p) => p.code), json(r).counts.changed], [1, ['ledger-not-paired'], 0], r.stdout.slice(0, 2000))
+        rmSync(join(lab, 'plate.csv'))
+        assert.equal((await run(entry, ['audit', bio, '--ledger', kept], { home: W.home })).code, 0, 'paired with the folder it seals')
+        // N3: a pin file with no pin lines fails, with the reason; the no-pinned-head note still shows
+        const empty = join(W.dir, 'empty.txt')
+        for (const text of ['', '# no heads yet\n\n']) {
+          writeFileSync(empty, text)
+          r = await run(entry, ['audit', hplc, '--pin-file', empty], { home: W.home })
+          assert.equal(r.code, 1, r.out)
+          assert.match(r.stdout, /^FAIL {2}The pin file holds no pin lines\./)
+          assert.match(r.stdout, /Records removed from the end of a ledger show only against a pinned head/)
+        }
       } finally { W.cleanup() }
     })
   })

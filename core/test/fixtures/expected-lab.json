@@ -21,12 +21,13 @@
    "root": null
   }
  ],
- "verdict": "pass",
- "summary": "Pass: all 4 ledgers are intact, all 4 files match their seals and 3 agent steps are recorded with every input traced (3 notes).",
+ "verdict": "review",
+ "summary": "Review: inputs were counted as measured from 2 keys not listed with --station-key. Each is recorded below.",
  "problems": [],
- "forReview": [],
+ "forReview": [
+  "station-keys-not-listed"
+ ],
  "notes": [
-  "station-keys-not-listed",
   "reviewer-keys-not-listed",
   "no-pinned-head"
  ],
@@ -167,5 +168,19 @@
    "measured": 3,
    "sentence": "traces to 3 measured files"
   }
- ]
+ ],
+ "withStationKeys": {
+  "stationKeys": [
+   "faf52aa1656ff32a",
+   "4960e0fd9ed78cbc"
+  ],
+  "verdict": "pass",
+  "summary": "Pass: all 4 ledgers are intact, all 4 files match their seals and 3 agent steps are recorded with every input traced: 3 approved by key 49bc7fd1ac908ddf, signed as J. Rivera (2 notes).",
+  "problems": [],
+  "forReview": [],
+  "notes": [
+   "reviewer-keys-not-listed",
+   "no-pinned-head"
+  ]
+ }
 }

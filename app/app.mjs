@@ -333,7 +333,7 @@ async function auditLocated(located, exp, prog, ctl, { chosen = false } = {}) {
   const pool = new Pool(POOL())
   A.run.pool = pool
   try {
-    const many = located.kind === 'lab' || exp.pinLines || exp.stationKeys || exp.reviewerKeys || (exp.expectHeads && !exp.expectHead) || (exp.expectKeyIds && !exp.expectKeyId)
+    const many = located.kind === 'lab' || exp.pinLines !== undefined || exp.stationKeys || exp.reviewerKeys || (exp.expectHeads && !exp.expectHead) || (exp.expectKeyIds && !exp.expectKeyId)
     const opts = { ...exp, pool, signal: ctl.signal, onProgress: (p) => prog.update(p) }
     const res = located.kind === 'lab' ? await (await import('./many.mjs')).runAuditMany(located, opts) : await runAudit(located, { ...opts, chosen, many })
     res.opts = { expectHeads: exp.expectHeads, expectKeyIds: exp.expectKeyIds, stationKeys: exp.stationKeys, reviewerKeys: exp.reviewerKeys, allowChanges: exp.allowChanges, pinLines: exp.pinLines, where: 'browser', tool: TOOL, folder: located.root || undefined }
@@ -445,7 +445,7 @@ function cutSentence(r) {
 function reviewPanel(id, r) {
   const groups = r.forReview || []
   if (!groups.length) return ''
-  return `<section class="panel" aria-labelledby="${id}-rev-h"><h2 id="${id}-rev-h">For review <span class="label">${esc(fmtN(groups.length))} · recorded, not failures</span></h2><ul class="notes">${groups.map((n) => `<li><span class="tag tag-note">${ic('note')}Review</span><div><p>${esc(n.message)}</p>${noteItems(n)}</div></li>`).join('')}</ul></section>`
+  return `<section class="panel" aria-labelledby="${id}-rev-h"><h2 id="${id}-rev-h">For review <span class="label">${esc(fmtN(groups.length))} · recorded, not failures</span></h2><ul class="notes">${groups.map((n) => `<li><span class="tag tag-note">${ic('note')}Review</span><div><p>${esc(n.message)}</p>${n.code === 'station-keys-not-listed' ? '<p class="hint" data-station-keys-hint>Enter your station key ids in the Station keys field (under Pinned heads, key ids, station and reviewer keys), then audit again.</p>' : ''}${noteItems(n)}</div></li>`).join('')}</ul></section>`
 }
 
 const NOTE_SHORT = {

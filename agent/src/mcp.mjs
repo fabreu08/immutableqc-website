@@ -113,7 +113,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'audit_summary',
     title: 'Audit summary',
-    description: 'Audit every ledger in the folders this server searches: each ledger checked whole, every sealed file read and compared, every step\'s inputs traced. Returns the verdict (pass, review or fail), its sentence, the problems and items for review, and which folders it searched. Reads only; it reads every file, so it can take a while on a large folder.',
+    description: 'Audit every ledger in the folders this server searches: each ledger checked whole, every sealed file read and compared, every step\'s inputs traced. Returns the verdict (pass, review or fail), its sentence, the problems and items for review, and which folders it searched. Reads only; it reads every file, so it can take a while on a large folder. A lab audit with agent steps needs the server to be started with --station-key (the instrument keys) to pass; otherwise it is the review item station-keys-not-listed.',
     inputSchema: { type: 'object', properties: { strict: { type: 'boolean', description: 'Count items for review and notes as failures.' } }, additionalProperties: false },
     outputSchema: {
       type: 'object',

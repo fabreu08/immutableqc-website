@@ -29,8 +29,8 @@ The loop: check_inputs before you use lab files; tell the person about an untrac
 
 Limits:
 - A pass does not show that a file was right when it was written, or a change made inside the settle window (10 s by default) before it was sealed.
-- Whoever holds a ledger's key could rewrite it, and a ledger cut short (its last records deleted) needs no key: both show only against a head pinned earlier (iqc head, then iqc audit --expect-head, or --pin-file). Without one, an audit says so.
-- Measured: only a ledger with no agent steps measures; --station-key <keyId> (repeatable) limits it to listed keys, else any key counts. A reviewer is a key, not a name; --reviewer-key limits approvals. A step with no inputs goes to review.
+- Whoever holds a ledger's key could rewrite it, and a ledger cut short (its last records deleted) needs no key: both show only against a head pinned earlier (iqc head, then iqc audit --expect-head, or --pin-file). Else the audit says so.
+- Measured: only a ledger with no agent steps measures; --station-key <keyId> limits it to listed keys, else an audit with agent steps is a review item. A reviewer is a key, not a name; --reviewer-key limits them. A step with no inputs goes to review.
 - A step records only the files it names. A trace follows the steps as the agent recorded them: a step can name inputs it did not use, or outputs it did not compute from them. A person's review checks that.
 - A key identifies a computer or a browser, not a person; per-person signatures are upcoming.
 - Values inside files are not read; reading them is upcoming.

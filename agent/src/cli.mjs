@@ -24,8 +24,10 @@ Usage:  node iqc.mjs <command> [folder] [options]
                     --json <file.json>     write the machine-readable report (- for the output)
                     --expect-head <ledger id>:<n>:<h>  fail unless record n's link is h (a head
                                            pinned earlier; iqc head prints it); repeatable
-                    --expect-key <keyId>   fail unless a ledger has this signing key; repeatable
-                    --station-key <keyId>  a key allowed to measure; repeatable (see iqc help audit)
+                    --expect-key <keyId>   the signing keys allowed (others fail); repeatable
+                    --station-key <keyId>  a key allowed to measure; repeatable. Without it, a
+                                           lab audit with agent steps cannot pass (review:
+                                           station-keys-not-listed)
                     --reviewer-key <keyId> a key whose approvals count; repeatable
                     --allow-changes <glob> files whose recorded changes are expected; repeatable
                     --pin-file <file>      check the heads written there by watch or seal
@@ -106,12 +108,15 @@ step's inputs back to the files instruments sealed. Prints the verdict; exit 0 p
                           fail unless record n's link is h in that ledger (a head pinned
                           earlier with iqc head, which prints this form). Without the ledger id
                           it binds to the folder's own ledger. Repeatable.
-  --expect-key <keyId>    fail unless a ledger is signed with this key id; with several ledgers,
-                          fail on a ledger signed with another key. Repeatable.
+  --expect-key <keyId>    the signing keys allowed (repeatable): a ledger signed with a key that is
+                          not listed fails, and the message lists the keys found.
   --station-key <keyId>   the key of an instrument station (repeatable). With it, a file counts
                           as measured only when a ledger signed by a listed key sealed it; a
                           listed key that signs no audited ledger fails. Without it, any ledger
-                          that holds no agent steps measures, and a note says which keys counted.
+                          that holds no agent steps measures, but then a lab audit with agent
+                          steps cannot pass: it is the review item station-keys-not-listed,
+                          naming the keys counted. To pass, list the instrument keys with
+                          --station-key.
   --reviewer-key <keyId>  the key of a reviewer (repeatable). With it, only listed keys approve;
                           a rejection or question counts from any key.
   --allow-changes <glob>  recorded changes to files that match are expected (not for review);

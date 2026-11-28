@@ -95,8 +95,9 @@ outside the folder (add it with `--ledger`). `audit_summary` checks a pin file o
 `--pin-file`.
 
 **What measured means.** A ledger that holds agent steps never measures: an agent's own ledger does not count its own
-inputs as measured. Without `--station-key`, any other ledger counts, whatever its key or its station name: anyone who
-runs iqc seal makes files read as measured, and the audit adds a note naming the keys it counted. With
+inputs as measured. Without `--station-key`, a lab audit with agent steps cannot pass: any other ledger would count, whatever its key or its
+station name (anyone who runs iqc seal makes files read as measured), so the audit makes it the review item
+`station-keys-not-listed` (exit 3), and a reviewer's approval does not clear it. With
 `--station-key <keyId>` (repeatable; on audit and trace, and in the MCP server entry), only a ledger signed by a listed
 key measures, and a listed key that signs no audited ledger fails the audit. Reviewers work the same way: a reviewer is
 a signing key and the name is a label. Without `--reviewer-key <keyId>`, an approval counts from any key, and a note

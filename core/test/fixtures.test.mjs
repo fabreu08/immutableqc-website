@@ -86,15 +86,20 @@ test('fixtures: the sample ledger follows the spec formulas, recomputed with nod
 test('fixtures: the lab folder (two instruments, an agent workspace, a reviewer) audits to expected-lab.json', async () => {
   const want = JSON.parse(readFileSync(join(FIXTURES, 'expected-lab.json'), 'utf8'))
   assert.deepEqual(await expectedLab(), want)
-  assert.equal(want.verdict, 'pass')
+  // no station keys listed: for review, naming the two instruments' keys (decision 1); with them listed: pass
+  assert.equal(want.verdict, 'review')
+  assert.deepEqual(want.forReview, ['station-keys-not-listed'])
+  assert.deepEqual(want.withStationKeys.stationKeys, want.ledgers.filter((L) => L.role === 'measured').map((L) => L.keyId))
+  assert.deepEqual([want.withStationKeys.verdict, want.withStationKeys.problems, want.withStationKeys.forReview], ['pass', [], []])
   assert.deepEqual(want.discovered.map((d) => [d.ledgerPath, d.root]), [['agent-workspace/ImmutableQC/ledger.jsonl', 'agent-workspace'], ['bio-line-2/ImmutableQC/ledger.jsonl', 'bio-line-2'], ['hplc-3/ImmutableQC/ledger.jsonl', 'hplc-3'], ['reviews/j-rivera.ledger.jsonl', null]])
   assert.deepEqual(want.ledgers.map((L) => L.role), ['agent', 'measured', 'measured', 'reviewer'])
   assert.equal(new Set(want.ledgers.map((L) => L.keyId)).size, 4, 'one key per actor')
   assert.deepEqual(want.steps.map((s) => s.review), ['approved', 'approved', 'approved'])
   assert.deepEqual(want.lineage.find((o) => o.path === 'report/summary.md'), { path: 'report/summary.md', tracesToMeasured: true, measured: 3, sentence: 'traces to 3 measured files' })
-  const { report: r } = await labAudit(LAB)
+  const { report: r } = await labAudit(LAB, { stationKeys: want.withStationKeys.stationKeys })
   const html = IQC.renderReportHTML(r)
   assert.ok(html.includes('class="verdict pass"') && !/<script/i.test(html))
+  const bioKey = want.ledgers.find((L) => L.station === 'bio-line-2').keyId
   // a copy of the lab with one agent output edited fails; without the instrument that measured an input, review
   const { mkdtempSync, cpSync, writeFileSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -102,13 +107,13 @@ test('fixtures: the lab folder (two instruments, an agent workspace, a reviewer)
   try {
     cpSync(LAB, join(tmp, 'lab'), { recursive: true })
     writeFileSync(join(tmp, 'lab/agent-workspace/analysis/ic50.csv'), 'plate,ic50_uM\nplate-07,1.04\nplate-08,2.21\n')
-    let x = (await labAudit(join(tmp, 'lab'))).report
+    let x = (await labAudit(join(tmp, 'lab'), { stationKeys: want.withStationKeys.stationKeys })).report
     assert.equal(x.verdict, 'fail')
     assert.deepEqual(x.problems.map((p) => [p.code, p.path]), [['output-changed', 'analysis/ic50.csv']])
     rmSync(join(tmp, 'lab/agent-workspace'), { recursive: true })
     cpSync(join(LAB, 'agent-workspace'), join(tmp, 'lab/agent-workspace'), { recursive: true })
     rmSync(join(tmp, 'lab/hplc-3'), { recursive: true })
-    x = (await labAudit(join(tmp, 'lab'))).report
+    x = (await labAudit(join(tmp, 'lab'), { stationKeys: [bioKey] })).report
     assert.equal(x.verdict, 'review')
     assert.equal(x.summary, 'Review: 1 agent step used inputs nothing measured. Each is recorded below.')
   } finally { rmSync(tmp, { recursive: true, force: true }) }

@@ -45,5 +45,9 @@ after the founder or the lead approves it.
   (`--pin-file` or `--expect-head`) was checked.
 - 2026-10-30 · Use "Node.js 22 or later" everywhere; exit codes are 0 pass, 3 review, 1 fail, 2 usage error.
 - 2026-10-30 · Never push an empty commit or close and reopen to re-run CI.
+- 2026-11-28 · After `node agent/tools/bundle.mjs --stamp`, run `node site/build.mjs`: `agents.html`, `llms.txt` and
+  `llms-full.txt` print the download's SHA-256, and `node site/build.mjs --check` fails until they match.
+- 2026-11-28 · When every finding in a round fails on the same check, suspect the checks step first: the lead reruns
+  the checks by hand before any retry (the first fix loop spent a full retry round on a checks-step bug).
 - 2026-11-27 · A retry carries the reason the last attempt failed. A finding that fails twice goes to the founder's
   list (`needs-founder` in the run report) and no agent touches it again in that run.

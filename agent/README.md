@@ -20,9 +20,8 @@ earlier (`iqc head`, then `iqc audit --expect-head`, or a pin file kept on anoth
 An agent step (`iqc record`, or the `record_step` tool of `iqc mcp`) records which files a step read and wrote, by
 SHA-256, in the agent's own ledger. An audit of the lab folder then traces each input back: measured (a ledger sealed
 those exact bytes), derived (a recorded step wrote them) or untraced. **Which ledgers count as measuring** is yours to
-say: with `--station-key <keyId>` (repeatable) only a ledger signed by a listed key does; without it any ledger that
-holds no agent steps does, so a folder someone sealed with a fresh key would also measure, and the audit says so in a
-note that names the keys it counted. What that does not show: that the step did what its action line says, or that it
+say: with `--station-key <keyId>` (repeatable) only a ledger signed by a listed key does; without it a lab audit with agent steps cannot pass: a folder someone sealed with a fresh key would also measure, so
+it is the review item `station-keys-not-listed` (exit 3), which names the keys it counted. What that does not show: that the step did what its action line says, or that it
 read nothing else. A step names the files it is given; anything it read and did not name is not in the record. A step
 that names no inputs traces to nothing measured, and the audit lists it for review until a reviewer approves it.
 
@@ -159,12 +158,12 @@ the human lines to the standard error).
   `watch` or `seal --pin-file` the same way, and a pin that names a ledger not among those audited fails (the ledger
   was deleted, started over or is kept elsewhere: add it with `--ledger`). Records cut from the end of a ledger show only
   against a pinned head, so an audit with neither says so in a note, and `--strict` fails on it.
-- `--expect-key <keyId>` (repeatable) fails unless a ledger is signed with that key; with several ledgers, a ledger
-  signed with a key not listed fails, and the message lists the keys found (the instruments', the agent's and each
+- `--expect-key <keyId>` (repeatable) lists the signing keys allowed; a ledger signed with a key not listed fails, and the message lists the keys found (the instruments', the agent's and each
   reviewer's).
 - `--station-key <keyId>` (repeatable) names the keys of the instrument stations. With it, a file counts as measured
   only when a ledger signed by a listed key sealed it, and a listed key that signs no audited ledger fails. Without it,
-  see above. Where one ledger holds both the sealing and a step's output of the same bytes, the audit follows the step.
+  a lab audit with agent steps cannot pass: it is the review item `station-keys-not-listed` (exit 3), so give
+  `--station-key` the instrument keys (for `iqc mcp`, start the server with it). See above. Where one ledger holds both the sealing and a step's output of the same bytes, the audit follows the step.
   Time order between a station's seal and a step is not checked (clocks differ); within one ledger a step comes after
   the step that wrote its input.
 - `--reviewer-key <keyId>` (repeatable) names the keys of the reviewers. A reviewer is a signing key; the name is a

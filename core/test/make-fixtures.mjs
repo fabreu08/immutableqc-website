@@ -8,9 +8,11 @@
 //   fixtures/expected.json             per variant: verdict, head, key id, problems (line, code), notes, file states
 //   fixtures/lab/                      a lab folder audited as a whole (auditMany): two instrument folders with their
 //                                      ledgers (bio-line-2, hplc-3), an agent workspace with its step ledger
-//                                      (agent-workspace), and a reviewer's ledger (reviews/j-rivera.ledger.jsonl): pass
+//                                      (agent-workspace), and a reviewer's ledger (reviews/j-rivera.ledger.jsonl): review
+//                                      (no station keys listed), pass with the instruments' keys
 //   fixtures/lab-keys.DO-NOT-USE.json  the TEST-ONLY private keys of the lab's four ledgers (one per actor)
-//   fixtures/expected-lab.json         the lab's ledgers (as discoverLedgers finds them), verdict, steps and lineage
+//   fixtures/expected-lab.json         the lab's ledgers (as discoverLedgers finds them), verdict, steps and lineage;
+//                                      withStationKeys: the verdict with the two instruments' keys listed
 //
 //   node core/test/make-fixtures.mjs --write   (re)write everything (the key is kept if it exists)
 //   node core/test/make-fixtures.mjs --check   exit 1 if the data files, the ledgers (signatures aside) or
@@ -253,6 +255,9 @@ export async function labAudit(dir = LAB, opts = {}) {
 
 export async function expectedLab(dir = LAB) {
   const { found, report: r } = await labAudit(dir)
+  // the same lab audited with its two instruments' keys listed (--station-key): without them it is for review (decision 1)
+  const stationKeys = r.ledgers.filter((L) => L.role === 'measured').map((L) => L.keyId)
+  const { report: k } = await labAudit(dir, { stationKeys })
   return {
     _note: 'Made by core/test/make-fixtures.mjs from fixtures/lab/ (auditMany over the ledgers discoverLedgers finds). The keys in lab-keys.DO-NOT-USE.json are published for tests only.',
     discovered: found,
@@ -265,6 +270,7 @@ export async function expectedLab(dir = LAB) {
     ledgers: r.ledgers.map((L) => ({ ledgerPath: L.ledgerPath, root: L.root, role: L.role, station: L.station, ledgerId: L.ledgerId, keyId: L.keyId, records: L.records, head: L.head ? IQC.formatHead(L.head) : null, verdict: L.verdict })),
     steps: r.steps.map((s) => ({ ledger: s.ledger, n: s.n, actor: s.actor, tool: s.tool, action: s.action, inputs: s.inputs.map((x) => `${x.state} ${x.path}`), outputs: s.outputs.map((x) => `${x.state} ${x.path}`), review: s.review.state, lineage: s.lineage.sentence })),
     lineage: r.lineage.outputs.map((o) => ({ path: o.path, tracesToMeasured: o.tracesToMeasured, measured: o.measured, sentence: o.sentence })),
+    withStationKeys: { stationKeys, verdict: k.verdict, summary: k.summary, problems: k.problems.map((p) => p.code), forReview: k.forReview.map((g) => g.code), notes: k.notes.map((n) => n.code) },
   }
 }
 

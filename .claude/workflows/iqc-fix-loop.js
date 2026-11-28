@@ -1,7 +1,7 @@
 export const meta = {
   name: 'iqc-fix-loop',
   description: 'Fix a list of findings: fixers by area, the repo checks first, a fresh verifier per finding, one retry with the reason, then the founder list',
-  whenToUse: 'A list of review findings to fix in immutableqc-website. args: {date: "YYYY-MM-DD", findings: [{id, area: core|agent|app|copy, title, detail}], browser?: false, dryRun?: true}',
+  whenToUse: 'A list of review findings to fix in immutableqc-website. args: {date: "YYYY-MM-DD", findings: [{id, area: core|agent|app|copy, title, detail}], browser?: false, dryRun?: true, verifyFirst?: true (round 1 skips Fix and Gate: the fixes are in the tree and the lead ran the checks)}',
   phases: [
     { title: 'Fix', detail: 'core first (main model), then agent, app and copy in parallel (Sonnet)' },
     { title: 'Gate', detail: 'rebuild the generated files, run the repo checks; a failure skips verification' },
@@ -59,12 +59,12 @@ ${items.map(s => `- [${s.f.id}] ${s.f.title}: ${s.f.detail || ''}${s.reasons.len
 Do not run agent/tools/bundle.mjs or agent/tools/mcpb.mjs: the checks step does. Run your area's tests before you return.`
 
 const gatePrompt = round => `${PRE}
-You run checks; you do not fix anything. Edit no file except what step 1 writes.
-1. node agent/tools/bundle.mjs --stamp, then node agent/tools/mcpb.mjs --server-json
+You run checks; you do not fix anything. Edit no file except what step 1 writes. Run every command from the repository root.
+1. node agent/tools/bundle.mjs --stamp, then node agent/tools/mcpb.mjs --server-json, then node site/build.mjs (it rewrites agents.html, llms.txt and llms-full.txt, which print the download's SHA-256)
 2. node --test core/test agent/test ui/test
 3. node --test --test-concurrency=1 app/test e2e
 4. node site/build.mjs --check
-${args.browser === false ? '' : '5. node site/tools/check.mjs --json=/tmp/iqc-check-' + round + '.json, in the background; read the JSON when it ends. Exit 137 or the Overview story timing alone: re-run that part once with --only=, and a second failure is real.'}
+${args.browser === false ? '' : '5. node site/tools/check.mjs --json=/tmp/iqc-check-' + round + '.json, in the background; wait until it ends (it can take 20 minutes), then read the JSON. Never report it before it ends. Exit 137 or the Overview story timing alone: re-run that part once with --only=, and a second failure is real.'}
 pass is true only if every command passed.`
 
 const verifyPrompt = s => `${PRE}
@@ -78,18 +78,19 @@ for (let round = 1; round <= ROUNDS; round++) {
   if (!open.length) break
   log(`round ${round}: ${open.length} open`)
 
+  const skip = round === 1 && args.verifyFirst
   const fix = area => {
     const items = open.filter(s => s.f.area === area)
     if (!items.length) return Promise.resolve(null)
     return agent(fixPrompt(area, items, round), { label: `fix:${area}:r${round}`, phase: 'Fix', model: MODEL[area], schema: FIX })
   }
-  const reports = [await fix('core'), ...(await parallel(['agent', 'app', 'copy'].map(a => () => fix(a))))].filter(Boolean)
+  const reports = skip ? [] : [await fix('core'), ...(await parallel(['agent', 'app', 'copy'].map(a => () => fix(a))))].filter(Boolean)
   for (const r of reports.flatMap(x => x.results || [])) {
     const s = state.find(x => x.f.id === r.id)
     if (s) s.notes.push(`r${round} fixer: ${r.done ? 'done' : 'not done'}: ${r.note}`)
   }
 
-  const gate = await agent(gatePrompt(round), { label: `gate:r${round}`, phase: 'Gate', model: 'sonnet', effort: 'low', schema: GATE })
+  const gate = skip ? { pass: true } : await agent(gatePrompt(round), { label: `gate:r${round}`, phase: 'Gate', model: 'sonnet', effort: 'low', schema: GATE })
   if (!gate || !gate.pass) {
     const why = gate ? gate.failures : 'the checks agent returned nothing'
     log(`round ${round}: checks failed, verification skipped`)

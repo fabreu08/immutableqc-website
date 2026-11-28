@@ -53,7 +53,7 @@ function rowsOf(res) {
 }
 
 // ---------------------------------------------------------------------------------------------------- panels
-const CODE = { 'output-changed': 'Agent output', 'output-missing': 'Agent output', 'review-subject-changed': 'Review', 'expect-head': 'Pinned head', pin: 'Pin', 'pin-unreadable': 'Pin file', 'pin-ledger-missing': 'Pin', 'ledger-not-pinned': 'Pin', 'expect-key': 'Key id', 'unexpected-key': 'Key id', 'station-key-not-found': 'Station key' }
+const CODE = { 'output-changed': 'Agent output', 'output-missing': 'Agent output', 'review-subject-changed': 'Review', 'expect-head': 'Pinned head', pin: 'Pin', 'pin-unreadable': 'Pin file', 'pin-file-empty': 'Pin file', 'pin-ledger-missing': 'Pin', 'ledger-not-pinned': 'Pin', 'expect-key': 'Key id', 'unexpected-key': 'Key id', 'station-key-not-found': 'Station key' }
 function problemsPanel(id, r) {
   if (!r.problems.length) return `<section class="panel" aria-labelledby="${id}-prob-h"><h2 id="${id}-prob-h">Problems</h2><p class="none">${ic('check')}<span>None: every signature, link, file and agent output checks out.</span></p></section>`
   const li = r.problems.slice(0, 50).map((p) => {

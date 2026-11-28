@@ -137,7 +137,8 @@ export async function traceRefs(ledgers, refs, { maxDepth, stationKeys, reviewer
   // inputs are deduplicated by core (an exact duplicate is left out): match them back by reference
   const key = (r) => `${r.sha256}:${r.bytes}:${r.path}`
   const byKey = new Map(step.inputs.map((x, k) => [key(x), { ...x, tree: nodes[k] || null }]))
-  const notes = report.notes.filter((n) => n.code === 'station-keys-not-listed').map((n) => n.message)
+  // with no station keys listed, core says which keys counted as measuring (an item for review since decision 1)
+  const notes = [...report.forReview, ...report.notes].filter((n) => n.code === 'station-keys-not-listed').map((n) => n.message)
   return { inputs: refs.map((r) => byKey.get(key({ ...r, bytes: String(r.bytes) })) || null), report, probeLedger: li, lineage: step.lineage, notes }
 }
 

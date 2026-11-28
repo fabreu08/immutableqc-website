@@ -87,8 +87,8 @@ measured.
   so in a note, and a pin file that names a ledger no audited ledger has fails. `audit_summary` checks a pin file only
   when the server was started with `--pin-file`.
 - That a measured file came from the lab's station, unless the station keys are listed (`--station-key`). Without
-  them, any ledger that holds no agent steps measures, whatever its key, and the audit adds a note naming the keys it
-  counted.
+  them, a lab audit with agent steps cannot pass: it is the review item `station-keys-not-listed` (exit 3), naming the
+  keys it counted.
 - That a reviewer is a person: a reviewer is a signing key and the name is a label. Without `--reviewer-key`, an
   approval counts from any key; with it, only listed keys approve. A rejection or a question counts from any key.
 - That a step used what it names. A step that names no inputs goes to review, because its outputs trace to nothing

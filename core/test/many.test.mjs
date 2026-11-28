@@ -51,15 +51,17 @@ const agentItems = [
 const agent = await ledger('agent', agentItems, 'analysis-server')
 const agentFiles = { 'in/plate.csv': P, 'in/ref,injection.csv': R, 'out/norm.csv': N, 'out/fit.csv': FIT, 'report/summary.md': M }
 const labEntries = (over = {}) => [entry(bio, over.bio || { 'plate.csv': P }), entry(hplc, over.hplc || { 'run/ref-injection.csv': R }), entry(agent, over.agent || agentFiles)]
+// the instruments' keys (--station-key): without them, measured inputs put the audit to review (decision 1)
+const SK = { stationKeys: [bio.v.keyId, hplc.v.keyId] }
 
 test('auditMany: measured and derived inputs, multi-hop lineage, outputs match: pass, with each step awaiting review', () => {
-  const r = IQC.auditMany(labEntries(), { auditedAt: T(5000), tool: 'immutableqc-test/1' })
+  const r = IQC.auditMany(labEntries(), { auditedAt: T(5000), tool: 'immutableqc-test/1', ...SK })
   plain(r)
   assert.equal(r.format, 'immutableqc-audit')
   assert.equal(r.version, 1)
   assert.equal(r.verdict, 'pass')
-  assert.equal(r.summary, 'Pass: all 3 ledgers are intact, all 2 files match their seals and 3 agent steps are recorded with every input traced (3 notes).')
-  assert.deepEqual(codes(r.notes), ['awaiting-review', 'station-keys-not-listed', 'no-pinned-head'])
+  assert.equal(r.summary, 'Pass: all 3 ledgers are intact, all 2 files match their seals and 3 agent steps are recorded with every input traced: 3 awaiting review (2 notes).')
+  assert.deepEqual(codes(r.notes), ['awaiting-review', 'no-pinned-head'])
   assert.equal(r.notes[0].count, 3)
   assert.deepEqual(r.ledgers.map((L) => [L.label, L.role, L.verdict, L.records]), [['bio-line-2', 'measured', 'pass', 3], ['hplc-3', 'measured', 'pass', 3], ['agent', 'agent', 'pass', 5]])
   const [s1, s2, s3] = r.steps
@@ -90,14 +92,20 @@ test('auditMany: measured and derived inputs, multi-hop lineage, outputs match: 
   // the agent workspace's files that the steps name are not "not sealed"
   assert.equal(r.ledgers[2].report.counts.notSealed, 0)
   // strict: the note fails
-  const st = IQC.auditMany(labEntries(), { strict: true })
+  const st = IQC.auditMany(labEntries(), { strict: true, ...SK })
   assert.equal(st.verdict, 'fail')
-  assert.equal(st.summary, 'Fail: 3 notes count as failures in strict mode.')
+  assert.equal(st.summary, 'Fail: 2 notes count as failures in strict mode.')
+  // no station keys listed: the same lab is for review, naming each key counted and its station (decision 1)
+  const open = IQC.auditMany(labEntries())
+  assert.equal(open.verdict, 'review')
+  assert.deepEqual(codes(open.forReview), ['station-keys-not-listed'])
+  assert.deepEqual(open.forReview[0].items, [`${bio.v.keyId} (bio-line-2): counted as measuring the inputs of 1 agent step`, `${hplc.v.keyId} (hplc-3): counted as measuring the inputs of 1 agent step`])
+  assert.equal(open.summary, 'Review: inputs were counted as measured from 2 keys not listed with --station-key. Each is recorded below.')
 })
 
 test('auditMany: an untraced input, and an input whose file was sealed again after the step used it, put it in review', async () => {
   // without hplc-3, ref-injection.csv matches nothing
-  let r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(agent, agentFiles)])
+  let r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(agent, agentFiles)], { stationKeys: [bio.v.keyId] })
   assert.equal(r.verdict, 'review')
   assert.deepEqual(codes(r.forReview), ['untraced-input'])
   assert.equal(r.summary, 'Review: 1 agent step used inputs nothing measured. Each is recorded below.')
@@ -109,7 +117,7 @@ test('auditMany: an untraced input, and an input whose file was sealed again aft
   assert.equal(lo.sentence, 'traces to 1 measured file, and 1 input nothing measured')
   // plate.csv sealed again on bio-line-2 after the agent read it: the input is still measured, and flagged
   const bio2 = await ledger('bio-line-2b', instItems('bio-line-2', [['plate.csv', P], ['plate.csv', P + 'A3,0.1\n', 'changed']], 0).map((x) => (x.kind === 'file' && x.f.event === 'changed' ? { ...x, f: { ...x.f, observedAt: T(2000) } } : x)), 'bio-line-2')
-  r = IQC.auditMany([entry(bio2, { 'plate.csv': P + 'A3,0.1\n' }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, agentFiles)], { allowChanges: ['plate.csv'] })
+  r = IQC.auditMany([entry(bio2, { 'plate.csv': P + 'A3,0.1\n' }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, agentFiles)], { allowChanges: ['plate.csv'], stationKeys: [bio2.v.keyId, hplc.v.keyId] })
   assert.equal(r.verdict, 'review', 'the change itself is expected (allowChanges), its use by a step is not')
   assert.deepEqual(codes(r.forReview), ['input-changed-after-use'])
   const ca = r.steps[0].inputs[0].changedAfter
@@ -119,7 +127,7 @@ test('auditMany: an untraced input, and an input whose file was sealed again aft
   assert.equal(r.summary, 'Review: 1 agent step used a file that was sealed again later. Each is recorded below.')
   // the same change, recorded before the step ran: the step used an earlier version
   const bio3 = await ledger('bio-line-2c', instItems('bio-line-2', [['plate.csv', P], ['plate.csv', 'newer', 'changed']]), 'bio-line-2')
-  r = IQC.auditMany([entry(bio3, { 'plate.csv': 'newer' }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, agentFiles)])
+  r = IQC.auditMany([entry(bio3, { 'plate.csv': 'newer' }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, agentFiles)], { stationKeys: [bio3.v.keyId, hplc.v.keyId] })
   assert.deepEqual(codes(r.forReview), ['sealed-more-than-once', 'input-changed-after-use'])
   assert.equal(r.steps[0].inputs[0].changedAfter.afterUse, false)
   assert.match(r.forReview[1].items[0], /the step used an earlier version/)
@@ -137,7 +145,7 @@ test('auditMany: an output changed or missing fails; an output written again by 
   assert.deepEqual(r.problems[0].records, [{ ledgerId: agent.id, ledger: 2, n: 3 }])
   assert.equal(r.summary, 'Fail: 1 agent output changed since its step wrote it and 1 agent output is missing.')
   // files not given: not checked, a review item (R1; was a note)
-  r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, null)])
+  r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(hplc, { 'run/ref-injection.csv': R }), entry(agent, null)], SK)
   assert.equal(r.verdict, 'review')
   assert.deepEqual(r.steps.map((s) => s.outputs[0].state), ['not checked', 'not checked', 'not checked'])
   assert.deepEqual(codes(r.forReview), ['files-not-checked'])
@@ -145,7 +153,7 @@ test('auditMany: an output changed or missing fails; an output written again by 
   // a later step rewrites out/fit.csv: the first version is superseded, the second compared; a file equal to the
   // first version is "changed" and says which step wrote it
   const two = await ledger('agent2', [step('Fit', [['in/plate.csv', P]], [['out/fit.csv', 'v1']], 1), step('Refit', [['in/plate.csv', P]], [['out/fit.csv', 'v2']], 2)], 'analysis-server')
-  r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(two, { 'in/plate.csv': P, 'out/fit.csv': 'v2' })])
+  r = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(two, { 'in/plate.csv': P, 'out/fit.csv': 'v2' })], { stationKeys: [bio.v.keyId] })
   assert.deepEqual(r.steps.map((s) => s.outputs[0].state), ['superseded', 'match'])
   assert.deepEqual(r.steps[0].outputs[0].supersededBy, { ledgerId: two.id, ledger: 1, n: 2 })
   assert.equal(r.verdict, 'pass')
@@ -196,7 +204,7 @@ test('auditMany: reviews approved, questioned, rejected; latest decision per rev
     review('K. Osei', [s(2)], 'rejected', 2002, 'Wrong curve model.'),
     review('K. Osei', [s(0)], 'approved', 2003),
   ], 'Browser')
-  let r = IQC.auditMany([...labEntries(), entry(rv, null)])
+  let r = IQC.auditMany([...labEntries(), entry(rv, null)], SK)
   plain(r)
   assert.equal(r.ledgers[3].role, 'reviewer')
   assert.deepEqual(r.steps.map((x) => x.review.state), ['approved', 'question', 'rejected'])
@@ -212,11 +220,11 @@ test('auditMany: reviews approved, questioned, rejected; latest decision per rev
   assert.equal(r.counts.reviews, 4)
   // the subject's link does not match (the record was rewritten after the review): fail
   const bad = await ledger('reviewer-bad', [review('J. Rivera', [{ ...s(0), h: sha('rewritten') }], 'approved', 2000), review('J. Rivera', [{ ledgerId: idOf('elsewhere'), n: 1, h: sha('x') }], 'approved', 2001)], 'Browser')
-  r = IQC.auditMany([...labEntries(), entry(bad, null)])
+  r = IQC.auditMany([...labEntries(), entry(bad, null)], SK)
   assert.equal(r.verdict, 'fail')
   assert.deepEqual(r.problems.map((p) => p.code), ['review-subject-changed'])
   assert.match(r.problems[0].message, /^reviewer-bad: the review in record 1 \(approved by J\. Rivera\) names record 2 of agent, which no longer matches: its link is not the one reviewed, so the record changed after it was reviewed\.$/)
-  assert.deepEqual(codes(r.notes), ['awaiting-review', 'review-unknown-ledger', 'station-keys-not-listed', 'no-pinned-head'])
+  assert.deepEqual(codes(r.notes), ['awaiting-review', 'review-unknown-ledger', 'no-pinned-head'])
   assert.equal(r.steps[0].review.state, 'awaiting review', 'a review that does not match counts for nothing')
   assert.equal(r.summary, 'Fail: 1 review names a record that changed after it was reviewed.')
   // a review of a file record
@@ -231,36 +239,36 @@ test('auditMany: reviews approved, questioned, rejected; latest decision per rev
 
 test('auditMany: pins pass, fail, name another ledger, or do not read; expectHeads and expectKeyIds', () => {
   const pin = (L, n, h = L.records[n - 1].h) => IQC.formatPinLine(L.id, { n, h }, T(3000))
-  let r = IQC.auditMany(labEntries(), { pinLines: [pin(bio, 1), pin(bio, 3), pin(agent, 5)].join('\n') })
+  let r = IQC.auditMany(labEntries(), { pinLines: [pin(bio, 1), pin(bio, 3), pin(agent, 5)].join('\n'), ...SK })
   assert.equal(r.verdict, 'pass')
   assert.equal(r.counts.pinsChecked, 3)
   assert.ok(r.expectations.pins.every((p) => p.ok === true))
-  r = IQC.auditMany(labEntries(), { pinLines: `${pin(bio, 2, sha('other'))}\n${pin({ id: idOf('gone'), records: [{ h: sha('g') }] }, 1)}\nnot a pin line\n` })
+  r = IQC.auditMany(labEntries(), { pinLines: `${pin(bio, 2, sha('other'))}\n${pin({ id: idOf('gone'), records: [{ h: sha('g') }] }, 1)}\nnot a pin line\n`, ...SK })
   assert.equal(r.verdict, 'fail')
   // R3: a pin whose ledger id is not audited fails (was a note)
   assert.deepEqual(r.problems.map((p) => p.code), ['pin', 'pin-ledger-missing', 'pin-unreadable'])
   assert.match(r.problems.find((p) => p.code === 'pin').message, /^bio-line-2: pin line 1 \(2026-10-01 08:50:00 UTC\): Record 2's link is [0-9a-f]{64}, not the pinned [0-9a-f]{64}: the ledger was rewritten/)
-  assert.match(r.problems[1].message, /^The pin file names ledger [0-9a-f]{32} \(record 1, pinned 2026-10-01 08:50:00 UTC\), and no audited ledger has that id: the ledger was deleted, started over, or is kept outside this folder\. Include a ledger kept elsewhere with --ledger <file>/)
-  assert.deepEqual(codes(r.notes), ['awaiting-review', 'station-keys-not-listed', 'no-pinned-head'])
+  assert.match(r.problems[1].message, /^The pin file names ledger [0-9a-f]{32} \(1 pin line; the latest pins record 1, 2026-10-01 08:50:00 UTC\), and no audited ledger has that id\. Its ledger file is not where an audit finds one .*: it was renamed or moved, deleted, or started over\. Give a renamed one, or one kept elsewhere, with --ledger <file>/)
+  assert.deepEqual(codes(r.notes), ['awaiting-review', 'no-pinned-head'])
   assert.equal(r.summary, 'Fail: 1 pinned ledger is missing and 2 pins do not match.')
   // a pin past the end: the ledger was cut
   r = IQC.auditMany(labEntries(), { pinLines: [IQC.formatPinLine(bio.id, { n: 9, h: sha('x') }, T(1))] })
   assert.match(r.problems[0].message, /only 3 records: records were removed from its end/)
   // expectHeads: with a ledger id, without one (the folder's own ledger), a map; expectKeyIds
   const own = labEntries(); own[1] = { ...own[1], folderOwn: true }
-  r = IQC.auditMany(own, { expectHeads: [`${agent.id} 5:${agent.records[4].h}`, `2:${hplc.records[1].h}`], expectKeyIds: [bio.v.keyId, hplc.v.keyId, agent.v.keyId.toUpperCase()] })
+  r = IQC.auditMany(own, { expectHeads: [`${agent.id} 5:${agent.records[4].h}`, `2:${hplc.records[1].h}`], expectKeyIds: [bio.v.keyId, hplc.v.keyId, agent.v.keyId.toUpperCase()], ...SK })
   assert.equal(r.verdict, 'pass')
   assert.deepEqual(r.expectations.heads.map((x) => x.ok), [true, true])
   assert.match(r.expectations.heads[1].message, /^hplc-3: Record 2's link matches the pinned head \(the ledger has grown since, to 3 records\)\.$/)
-  r = IQC.auditMany(labEntries(), { expectHeads: { [bio.id]: `1:${sha('nope')}` }, expectKeyIds: '0123456789abcdef' })
+  r = IQC.auditMany(labEntries(), { expectHeads: { [bio.id]: `1:${sha('nope')}` }, expectKeyIds: '0123456789abcdef', ...SK })
   assert.equal(r.verdict, 'fail')
   // R3: with several ledgers, each one signed by a key not expected fails (was a note)
   assert.deepEqual(r.problems.map((p) => p.code), ['expect-head', 'expect-key', 'unexpected-key', 'unexpected-key', 'unexpected-key'])
   assert.match(r.problems[2].message, /^bio-line-2 is signed with key [0-9a-f]{16}, which is not among the expected keys\. The keys found: [0-9a-f]{16} \(bio-line-2\), [0-9a-f]{16} \(hplc-3\) and [0-9a-f]{16} \(analysis-server\)\./)
-  assert.deepEqual(codes(r.notes), ['awaiting-review', 'station-keys-not-listed', 'no-pinned-head'])
+  assert.deepEqual(codes(r.notes), ['awaiting-review', 'no-pinned-head'])
   assert.equal(r.summary, 'Fail: the pinned head does not match, an expected key id is not found and 3 ledgers are signed with a key not expected.')
   r = IQC.auditMany(labEntries(), { expectHeads: `${idOf('nobody')}:1:${sha('x')}` })
-  assert.match(r.problems[0].message, /names ledger [0-9a-f]{32}, which was not audited/)
+  assert.match(r.problems[0].message, /names ledger [0-9a-f]{32}, which was not audited\. .*renamed or moved, deleted, or started over\. Give a renamed one, or one kept elsewhere, with --ledger <file>/)
   // R3: a head with no ledger id, several ledgers and none the folder's own: name the ledger id (never "any ledger")
   r = IQC.auditMany(labEntries(), { expectHeads: `2:${hplc.records[1].h}` })
   assert.equal(r.verdict, 'fail')
@@ -311,7 +319,7 @@ test('auditMany: two instrument ledgers, an agent ledger and a reviewer ledger e
   const r = IQC.auditMany([...labEntries(), entry(rv, null)], { pinLines: pins, expectKeyIds: [bio.v.keyId, hplc.v.keyId, agent.v.keyId, rv.v.keyId], stationKeys: [bio.v.keyId, hplc.v.keyId], reviewerKeys: [rv.v.keyId], auditedAt: T(9000), where: 'browser', tool: 'immutableqc-app/0.1.0' })
   assert.equal(r.verdict, 'pass')
   assert.deepEqual(r.notes, [])
-  assert.equal(r.summary, 'Pass: all 4 ledgers are intact, all 2 files match their seals and 3 agent steps are recorded with every input traced.')
+  assert.equal(r.summary, `Pass: all 4 ledgers are intact, all 2 files match their seals and 3 agent steps are recorded with every input traced: 3 approved by key ${rv.v.keyId}, signed as J. Rivera.`)
   assert.deepEqual(r.steps.map((x) => x.review.state), ['approved', 'approved', 'approved'])
   assert.equal(r.counts.stepsApproved, 3)
   assert.equal(r.method.where, 'in a browser')
@@ -325,7 +333,7 @@ test('auditMany: two instrument ledgers, an agent ledger and a reviewer ledger e
   assert.ok(html.includes('traces to 2 measured files'))
   assert.ok(!/<script/i.test(html))
   // review level: amber, the word Review
-  const rr = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(agent, agentFiles)])
+  const rr = IQC.auditMany([entry(bio, { 'plate.csv': P }), entry(agent, agentFiles)], { stationKeys: [bio.v.keyId] })
   const rh = IQC.renderReportHTML(rr)
   assert.ok(rh.includes('class="verdict review"') && rh.includes('<span class="word">Review</span><span class="sentence">1 agent step used inputs nothing measured. Each is recorded below.</span>'))
   assert.ok(rh.includes('.review{color:var(--rev)'))
@@ -370,7 +378,7 @@ test('lineage over 100,000 records is not quadratic', async () => {
   }
   IQC.extendVerified(v, recs)
   const t0 = performance.now()
-  const r = IQC.auditMany([entry(bio, { 'plate.csv': P }), { verified: v, root: null, files: null, label: 'perf' }])
+  const r = IQC.auditMany([entry(bio, { 'plate.csv': P }), { verified: v, root: null, files: null, label: 'perf' }], { stationKeys: [bio.v.keyId] })
   const ms = performance.now() - t0
   assert.equal(r.counts.steps, COUNT)
   assert.deepEqual(codes(r.forReview), ['files-not-checked'])

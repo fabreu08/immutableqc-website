@@ -55,12 +55,15 @@
 //   planSeal(verified, files, {mode: 'first'|'watch'|'unwatched', station, observedAt, ignore}) -> [{kind, f, ctx?}]
 //   audit(verified, files|null, {expectHead, expectKeyId, allowChanges, strict, auditedAt, where: 'browser'|'command
 //         line', tool, ignore, folder}) -> report       (section 3.8; JSON.stringify(report) is the machine-readable form)
-//   auditMany([{verified, root?, files?, label?, ledgerPath?, nested?, folderOwn?}], {expectHeads, expectKeyIds,
-//         stationKeys, reviewerKeys, allowChanges, pinLines, strict, auditedAt, where, tool, ignore, folder, maxDepth})
-//         -> report   (addendum C; see "report (auditMany)" below). nested: paths under root that belong to other
-//         ledgers (discoverLedgers' nested; left out of this ledger's audit). folderOwn: the audited folder's own
+//   auditMany([{verified, root?, files?, label?, ledgerPath?, nested?, folderOwn?, unpaired?}], {expectHeads,
+//         expectKeyIds, stationKeys, reviewerKeys, allowChanges, pinLines, strict, auditedAt, where, tool, ignore, folder,
+//         maxDepth}) -> report   (addendum C; see "report (auditMany)" below). nested: paths under root that belong to
+//         other ledgers (discoverLedgers' nested; left out of this ledger's audit). folderOwn: the audited folder's own
 //         ledger (also any entry with root ''): an expected head with no ledger id binds to it when several are audited.
-//         stationKeys, reviewerKeys: key ids (16 hex; throws otherwise), see the rules below.
+//         unpaired: no root, as none of its files is in the folder the caller would pair it with, at its sealed path
+//         and size (ledger-not-paired).
+//         stationKeys, reviewerKeys: key ids (16 hex; throws otherwise), see the rules below. pinLines given with no
+//         pin line: pin-file-empty.
 //   discoverLedgers(relativePaths) -> [{ledgerPath, root, nested?}]   the ledgers in a dropped or walked folder (addendum C)
 //   parsePinLines(textOrLines) -> [{line, ledgerId, n, h, at} | {line, text, error}];  formatPinLine(ledgerId, {n, h}, at)
 //   renderReportHTML(report) -> HTML         (section 3.9; an auditMany report too)
@@ -104,16 +107,17 @@
 // report (auditMany): the same format, version and verdict levels, kind: 'many', and: counts (ledgers, records, files
 //   as above summed, steps, inputs, measuredInputs, derivedInputs, untracedInputs, outputs, outputsChanged,
 //   outputsMissing, outputsNotChecked, reviews, stepsApproved, stepsQuestion, stepsRejected, stepsAwaiting, problems,
-//   review, notes, pinsChecked, pinFails, pinsMissing, unexpectedKeys, …); problems [{code, message, ledgerId, ledger,
+//   review, notes, pinsChecked, pinFails, pinsMissing (lines), pinLedgersMissing (ids), pinFileEmpty, ledgersNotPaired,
+//   unexpectedKeys, …); problems [{code, message, ledgerId, ledger,
 //   records: [{ledgerId, ledger, n}], …}] (each ledger's, prefixed with its label when there are several, then
 //   output-changed, output-missing, review-subject-changed, expect-head, expect-key, unexpected-key (several ledgers: a
-//   ledger whose key is not in expectKeyIds; the message lists the keys found), station-key-not-found, pin,
-//   pin-ledger-missing (a pin whose ledger id no audited ledger has), pin-unreadable, ledger-not-pinned (pins or
-//   pinned heads hold for other ledgers, and none names the folderOwn one)); forReview (files-not-checked,
-//   not-checked, outputs-not-checked, duplicate-ledger, sealed-more-than-once, removed, untraced-input, no-inputs,
-//   step-cycle, input-changed-after-use, review-rejected, review-question); notes (each ledger's, awaiting-review,
-//   review-unknown-ledger, unexpected-key (one ledger), station-keys-not-listed, reviewer-keys-not-listed,
-//   review-unlisted-key, no-pinned-head (each ledger no pin or expected head covers));
+//   ledger whose key is not in expectKeyIds; the message lists the keys found), station-key-not-found,
+//   ledger-not-paired, pin, pin-ledger-missing (per ledger id that pins name and no audited ledger has), pin-unreadable,
+//   pin-file-empty, ledger-not-pinned (pins or pinned heads hold for other ledgers, and none names the folderOwn one));
+//   forReview (files-not-checked, not-checked, outputs-not-checked, duplicate-ledger, sealed-more-than-once, removed,
+//   station-keys-not-listed (an item per key counted), untraced-input, no-inputs, step-cycle, input-changed-after-use,
+//   review-rejected, review-question); notes (each ledger's, awaiting-review, review-unknown-ledger, unexpected-key (one ledger),
+//   reviewer-keys-not-listed, review-unlisted-key, no-pinned-head (each ledger no pin or expected head covers));
 //   ledgers [{ledger, label, root, ledgerPath, ledgerId, station, keyId, role, records, goodRecords, head, intact,
 //   createdAt, kinds, steps, filesChecked, verdict, summary, report (its own audit, without method and rerun)}];
 //   steps [{ledgerId, ledger, label, n, h, station, actor, tool, action, at, inputs [{path, sha256, bytes, state:
@@ -132,14 +136,22 @@
 //   output). Trees stop at maxDepth steps (default 32), 200 nodes each and 50,000 in all; the summaries are complete.
 // auditMany rules (R1 to R7 of the review fixes):
 //   measured: file records count only from ledgers signed by a stationKeys key, or, with none listed, from ledgers that
-//     hold no step records (note station-keys-not-listed names the keys counted). derived: the latest producing step
-//     before the consumer (same ledger: lower record number; other ledgers: at <= the consumer's at), followed even when
-//     a station sealed the same bytes. No time order between a station's observedAt and a step's at is checked.
+//     hold no step records, and then any measured input is the review item station-keys-not-listed (decision
+//     2026-11-27; an approval does not clear it). derived: the latest producing step before the consumer (same ledger:
+//     lower record number; other ledgers: at <= the consumer's at), followed even when a station sealed the same bytes.
+//     No time order between a station's observedAt and a step's at is checked. A pass names only the steps a key
+//     approved, per key, and counts those awaiting review.
 //   no-inputs: a step with no inputs is a review item unless approved. reviews: a reviewer is a key; per key the latest
 //     decision (highest n in its ledger; across ledgers of one key, latest at); rejected > question > approved >
 //     awaiting; with reviewerKeys only listed keys approve (others: review-unlisted-key); rejections count from any key.
-//   pins and expected heads: checked against every copy of a ledger id (a shorter copy: "cut, or an older copy"); a
-//     head with no ledger id binds to the only ledger, else the folderOwn one, else it fails ("name the ledger id").
+//   copies: a ledger with another's id, header and records (all or the first k), with no folder or one with no data
+//     file, not folderOwn, while the other's folder holds its files, is a copy of the ledger alone: its files excluded,
+//     no steps of its own, skipped by pins; duplicate-ledger names it. Any other copy is audited as itself. Reviews
+//     resolve against the folderOwn copy, else the longest; a review attaches to the step in every copy holding it.
+//   pins and expected heads: checked against every other copy of a ledger id. A shorter copy fails ("cut, or an older
+//     copy") unless it is not folderOwn and holds the first records of a copy that holds the pin and its files (an
+//     older copy; duplicate-ledger keeps it for review). A head with no ledger id binds to the only ledger, else the
+//     folderOwn one, else it fails ("name the ledger id").
 
 export const VERSION = '0.1.0'
 export const FORMAT = 'immutableqc-ledger'
@@ -1377,8 +1389,9 @@ function _auditOne(verified, files, { expectHead, expectKeyId, allowChanges, str
   const covered = many ? many.covered : null
   const nested = many && many.nested && many.nested.length ? many.nested : null
   const inNested = (p) => !!nested && nested.some((x) => p === x || p.startsWith(x + '/'))
+  const copyOf = many && many.copyOf ? many.copyOf : null
   // why a sealed path is left out of this audit now (null: it is not)
-  const leftOut = (p) => (isNeverDataPath(p) ? "a ledger's own file, never data" : inNested(p) ? "inside another ledger's folder" : ig(p) ? 'it matches an ignore pattern' : null)
+  const leftOut = (p) => (isNeverDataPath(p) ? "a ledger's own file, never data" : copyOf ? `a copy of ${copyOf}'s ledger, checked there` : inNested(p) ? "inside another ledger's folder" : ig(p) ? 'it matches an ignore pattern' : null)
   const allow = _globMatcher(allowChanges, 'A pattern of files expected to change')
   const H = verified.header
   const ledgerId = H && typeof H.ledgerId === 'string' ? H.ledgerId : null
@@ -1572,6 +1585,7 @@ function _commandLine(folder, fallback, rest, patterns) {
   return `On the command line${subs.length ? ` (replace ${_joinList(subs)})` : ''}: node iqc.mjs audit ${dir}${rest}${pats}`
 }
 const _NO_PIN_TEXT = 'Records removed from the end of a ledger show only against a pinned head (--pin-file or --expect-head).'
+const _GONE_TEXT = 'Its ledger file is not where an audit finds one (ImmutableQC/ledger.jsonl in the folder it seals, or a file named *.ledger.jsonl): it was renamed or moved, deleted, or started over. Give a renamed one, or one kept elsewhere, with --ledger <file> (in the app, drop it with the folder).'
 const _when = (iso) => (typeof iso === 'string' && iso.length >= 19 ? `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC` : String(iso))
 
 function _joinList(parts) {
@@ -1592,6 +1606,7 @@ const _REVIEW_PHRASE = {
   'outputs-not-checked': (k) => `${_plural(k, 'agent output', 'agent outputs')} could not be checked`,
   'no-inputs': (k) => `${_plural(k, 'agent step names', 'agent steps name')} no inputs`,
   'duplicate-ledger': (k) => `${_plural(k, 'ledger is a copy', 'ledgers are copies')} of another ledger (the same ledger id)`,
+  'station-keys-not-listed': (k) => `inputs were counted as measured from ${_plural(k, 'key', 'keys')} not listed with --station-key`,
 }
 function _reviewSentence(groups) {
   const parts = groups.map((g) => (_REVIEW_PHRASE[g.code] ? _REVIEW_PHRASE[g.code](g.count) : g.message.replace(/\.$/, '')))
@@ -1754,23 +1769,54 @@ export function auditMany(entries, opts = {}) {
     const label = typeof en.label === 'string' && en.label ? en.label : root ? root : station || (ledgerId ? `ledger ${ledgerId.slice(0, 8)}` : `ledger ${li + 1}`)
     const nested = Array.isArray(en.nested) ? en.nested.filter((x) => typeof x === 'string' && x !== '').map((x) => x.replace(/\/+$/, '')) : []
     const folderOwn = en.folderOwn === true || en.root === ''
-    return { li, v, H, ledgerId, station, root, label, nested, folderOwn, files: _fileMap(en.files == null ? null : en.files), ledgerPath: typeof en.ledgerPath === 'string' ? en.ledgerPath : null, good: v.records.slice(0, v.goodCount), steps: [] }
+    const files = _fileMap(en.files == null ? null : en.files)
+    return { li, v, H, ledgerId, station, root, label, nested, folderOwn, files, unpaired: en.unpaired === true && files === null, ledgerPath: typeof en.ledgerPath === 'string' ? en.ledgerPath : null, good: v.records.slice(0, v.goodCount), steps: [], copyOf: null }
   })
   const pre = (L) => (many ? `${L.label}: ` : '')
   const recRef = (L, n) => ({ ledgerId: L.ledgerId, ledger: L.li, n })
-  // byId: the first ledger with each id (reviews resolve against it); copiesOf: every ledger with that id (pins and
-  // expected heads are checked against each copy)
-  const byId = new Map(), idCopies = new Map(), dupes = []
-  for (const L of Ls) {
-    if (!L.ledgerId) continue
-    if (byId.has(L.ledgerId)) { dupes.push(`${L.label} has the same ledger id as ${byId.get(L.ledgerId).label} (${L.ledgerId}): it is a copy of that ledger (the first one is used to trace steps and resolve reviews)`); idCopies.get(L.ledgerId).push(L) }
-    else { byId.set(L.ledgerId, L); idCopies.set(L.ledgerId, [L]) }
+  // every ledger with each id
+  const idCopies = new Map()
+  for (const L of Ls) if (L.ledgerId) { const a = idCopies.get(L.ledgerId); if (a) a.push(L); else idCopies.set(L.ledgerId, [L]) }
+  // copies of the ledger alone (INT-9, N1; the rule at the top)
+  const igAll = ignoreMatcher(ignore)
+  // a folder holds a ledger's files: one it seals, or one of its steps' outputs, is present
+  const outsOf = (L) => L.good.flatMap((o) => (o && o.kind === 'step' ? _listParse(o.f.outputs, _refParse, 1, 'file reference').list || [] : []))
+  const holds = (L) => L.files !== null && ([...L.v.files.values()].some((e) => e.latest.kind === 'file' && L.files.has(e.path)) || outsOf(L).some((r) => L.files.has(r.path)))
+  const bare = (L) => L.files === null || [...L.files.keys()].every((p) => isNeverDataPath(p) || igAll(p) || L.nested.some((x) => p === x || p.startsWith(x + '/')))
+  const prefixOf = (A, B) => {
+    if (!A.H || !B.H || A.H.g !== B.H.g || !A.v.headerOk || !B.v.headerOk || A.v.problems.length) return false
+    const k = A.v.goodCount
+    return k <= B.v.goodCount && (k === 0 || A.v.records[k - 1].h === B.v.records[k - 1].h)
+  }
+  for (const cs of idCopies.values()) {
+    if (cs.length < 2) continue
+    for (const L of cs) {
+      if (L.folderOwn || !bare(L)) continue
+      const O = cs.find((o) => o !== L && !o.copyOf && holds(o) && prefixOf(L, o))
+      if (O) L.copyOf = O
+    }
+  }
+  // byId: the ledger each id resolves to (reviews): the folder's own copy, else the longest one that is not a copy of
+  // the ledger alone (an older backup that sorts first is not the one reviews resolve against: INT-9, N1)
+  const byId = new Map(), dupes = []
+  const firstRecs = (L) => (L.v.goodCount === 1 ? 'its first record' : `its first ${formatCount(L.v.goodCount)} records`)
+  for (const [id, cs] of idCopies) {
+    const own = cs.filter((L) => !L.copyOf)
+    const main = own.find((L) => L.folderOwn) || own.reduce((a, L) => (!a || L.v.goodCount > a.v.goodCount ? L : a), null) || cs[0]
+    byId.set(id, main)
+    for (const L of cs) {
+      if (L === main) continue
+      const older = prefixOf(L, main) && L.v.goodCount < main.v.goodCount
+      const full = prefixOf(L, main) ? (older ? ` and ${firstRecs(L)} of ${formatCount(main.v.goodCount)}, with its own folder: an older copy (a backup), or this copy was cut and the whole ledger kept at ${main.label}; check which one the station writes to` : ' and the same records, with its own folder: a copy of that ledger, audited as itself') : ': it is a copy of that ledger'
+      dupes.push(`${L.label} has the same ledger id as ${(L.copyOf || main).label} (${id})${L.copyOf ? ` and ${L.v.goodCount === L.copyOf.v.goodCount ? 'the same records' : firstRecs(L)}, ${L.files === null ? 'with no folder' : 'in a folder with no data files'}: a copy of that ledger alone, checked through it` : `${full} (${main.label} is used to resolve reviews)`}`)
+    }
   }
   const copiesOf = (id) => idCopies.get(id) || []
 
-  // steps (from the records before each ledger's first problem)
+  // steps (from the records before each ledger's first problem; a copy's are the other's)
   const S = [], stepAt = new Map()
   for (const L of Ls) {
+    if (L.copyOf) continue
     for (const o of L.good) {
       if (!o || o.kind !== 'step') continue
       const ins = _listParse(o.f.inputs, _refParse, 0, 'file reference'), outs = _listParse(o.f.outputs, _refParse, 1, 'file reference')
@@ -1786,7 +1832,7 @@ export function auditMany(entries, opts = {}) {
   for (const L of Ls) {
     const covered = new Set()
     for (const s of L.steps) { for (const r of s.outputs) covered.add(r.path); for (const r of s.inputs) covered.add(r.path) }
-    L.report = _auditOne(L.v, L.files, { allowChanges, strict: false, auditedAt, where, tool, ignore }, { covered, nested: L.nested })
+    L.report = _auditOne(L.v, L.files, { allowChanges, strict: false, auditedAt, where, tool, ignore }, { covered, nested: L.nested, copyOf: L.copyOf ? L.copyOf.label : null })
   }
 
   // lineage index: every sealed file version by SHA-256 (measured), every step output by SHA-256 (derived). File
@@ -1796,6 +1842,7 @@ export function auditMany(entries, opts = {}) {
   const countsAsMeasured = (L) => (stationKeys ? stationKeys.includes(L.v.keyId) : !(L.v.kinds && L.v.kinds.step))
   const measured = new Map(), uncounted = new Map()
   for (const L of Ls) {
+    if (L.copyOf) continue // the same records as the ledger it copies
     if (!countsAsMeasured(L)) {
       for (const e of L.v.files.values()) for (const x of e.versions) if (x.kind === 'file') { const a = uncounted.get(x.sha256); if (a) { if (!a.includes(L)) a.push(L) } else uncounted.set(x.sha256, [L]) }
       continue
@@ -1914,8 +1961,11 @@ export function auditMany(entries, opts = {}) {
           } else {
             x.kind = rec.kind
             if (rec.kind === 'file' || rec.kind === 'file-removed') x.path = rec.f.path
-            const st = rec.kind === 'step' ? stepAt.get(`${T.li}:${sj.n}`) : null
-            if (st) st.revs.push(rv)
+            // the same record (ledger id, number and link) in every copy that holds it is the one reviewed
+            if (rec.kind === 'step') for (const C of copiesOf(sj.ledgerId)) {
+              const st = stepAt.get(`${C.li}:${sj.n}`)
+              if (st && st.h === sj.h) st.revs.push(rv)
+            }
           }
         }
         rv.subjects.push(x)
@@ -1952,6 +2002,18 @@ export function auditMany(entries, opts = {}) {
     }
     s.reviewState = rej ? 'rejected' : que ? 'question' : app ? 'approved' : 'awaiting review'
     s.decisions = s.revs.map((d) => ({ reviewer: d.reviewer, keyId: d.keyId, decision: d.decision, note: d.note, at: d.at, ledgerId: d.ledgerId, ledger: d.ledger, n: d.n, latest: latest.has(d) }))
+  }
+  // per key, the approved steps whose latest decision from it is an approval that counts (the pass sentence, N5)
+  const signOffs = new Map()
+  for (const s of S) {
+    if (s.reviewState !== 'approved') continue
+    for (const d of s.decisions) {
+      if (!d.latest || d.decision !== 'approved' || (reviewerKeys && !reviewerKeys.includes(d.keyId))) continue
+      const k = d.keyId || 'unknown'
+      let g = signOffs.get(k)
+      if (!g) signOffs.set(k, (g = { keyId: k, reviewer: d.reviewer, steps: new Set() }))
+      g.steps.add(s)
+    }
   }
 
   // lineage summaries: strongly connected components of the step graph (iterative Tarjan), successors first, so each
@@ -2060,14 +2122,19 @@ export function auditMany(entries, opts = {}) {
 
   const stepName = (s) => `${pre(s.L)}record ${s.n} (${s.f.actor}: ${_clip(s.f.action, 60)})`
   let outChanged = 0, outMissing = 0, outNotChecked = 0
-  // a ledger with no folder to check against: its sealed files (and its steps' outputs) were not checked
+  // a ledger with no folder to check against: its sealed files (and its steps' outputs) were not checked; unpaired: a
+  // problem, never a wrong root
+  let ledgersNotPaired = 0
   for (const L of Ls) {
     if (L.files) continue
     const live = L.report.files.filter((f) => f.state === 'not checked').length
     const outs = new Set()
     for (const s of L.steps) for (const o of s.outs) if (o.state !== 'superseded') outs.add(o.path)
     const k = live + outs.size
-    if (k) add(forReview, 'files-not-checked', null, `${L.label} seals ${_plural(k, 'file', 'files')}, but no folder was checked against it`, [])
+    if (k && L.unpaired) {
+      ledgersNotPaired++
+      problems.push({ code: 'ledger-not-paired', ledgerId: L.ledgerId, ledger: L.li, message: `${L.label} seals ${_plural(k, 'file', 'files')}, none of them in the audited folder at its sealed path and size, so no folder was checked against it: it was renamed or moved from the folder it seals, or its files were removed or changed. Audit that folder with it: iqc audit <folder> --ledger ${_shellArg(L.ledgerPath || L.label) || '<file>'}.`, records: [] })
+    } else if (k) add(forReview, 'files-not-checked', null, `${L.label} seals ${_plural(k, 'file', 'files')}, but no folder was checked against it`, [])
   }
   for (const s of S) {
     for (const o of s.outs) {
@@ -2116,6 +2183,17 @@ export function auditMany(entries, opts = {}) {
 
   // expectations: heads, key ids, pins
   const expectations = { heads: [], keyIds: [], pins: [] }
+  // several copies of a pinned ledger id (N1): a copy that lacks the pinned record, is not the audited folder's own,
+  // and holds the first records of another copy that holds the pin and its files, is an older copy, not a cut. Every
+  // other miss fails: the folder's own copy cut, or a cut copy beside an uncut ledger alone (MISSED-2).
+  const settle = (rs, exp, what) => {
+    for (const x of rs) {
+      if (x.ok || x.T.folderOwn || !(exp.n > x.T.v.recordCount)) continue
+      const o = rs.find((y) => y !== x && y.ok && !y.older && holds(y.T) && prefixOf(x.T, y.T))
+      if (o) Object.assign(x, { ok: true, older: o.T, message: `The ${what} is record ${exp.n}; this copy holds ${firstRecs(x.T).replace(/^its /, 'the ')} of ${o.T.label}, which holds the ${what}: an older copy, not a cut.` })
+    }
+    return rs
+  }
   const pinnedLs = new Set()
   const listOf = (x) => (x == null || x === '' ? [] : Array.isArray(x) ? x : typeof x === 'string' ? x.split(/[\n,]/).map((t) => t.trim()).filter(Boolean) : _isObj(x) && !_own(x, 'n') ? Object.entries(x).map(([id, hd]) => ({ ledgerId: id, ...parseHead(hd) })) : [x])
   for (const raw of listOf(expectHeads)) {
@@ -2132,7 +2210,7 @@ export function auditMany(entries, opts = {}) {
       let Ts = null
       if (exp.ledgerId) {
         Ts = copiesOf(exp.ledgerId)
-        if (!Ts.length) message = `The pinned head names ledger ${exp.ledgerId}, which was not audited: the ledger was deleted, started over, or is kept outside this folder.`
+        if (!Ts.length) message = `The pinned head names ledger ${exp.ledgerId}, which was not audited. ${_GONE_TEXT}`
       } else if (Ls.length === 1) Ts = [Ls[0]]
       else {
         const own = Ls.find((L) => L.folderOwn)
@@ -2140,9 +2218,10 @@ export function auditMany(entries, opts = {}) {
         else message = `The pinned head ${formatHead(exp)} names no ledger id, and ${formatCount(Ls.length)} ledgers were audited with none of them the folder's own: name the ledger id (<ledger id>:${exp.n}:${exp.h}, as iqc head prints it).`
       }
       if (Ts && Ts.length) {
-        const rs = Ts.map((T) => ({ T, ..._copyCheck(T, exp, Ts.length > 1, 'pinned head') }))
-        target = Ts[0]
         for (const T of Ts) pinnedLs.add(T)
+        Ts = Ts.filter((T) => !T.copyOf) // a copy of the ledger alone: checked through the ledger it copies
+        const rs = settle(Ts.map((T) => ({ T, ..._copyCheck(T, exp, Ts.length > 1, 'pinned head') })), exp, 'pinned head')
+        target = Ts[0]
         ok = rs.every((x) => x.ok)
         message = rs.map((x) => `${many ? `${x.T.label}: ` : ''}${x.message}`).join(' ')
         for (const x of rs) if (!x.ok) problems.push({ code: 'expect-head', ledgerId: x.T.ledgerId, message: `${many ? `${x.T.label}: ` : ''}${x.message}`, records: [recRef(x.T, exp.n)] })
@@ -2175,7 +2254,12 @@ export function auditMany(entries, opts = {}) {
     problems.push({ code: 'station-key-not-found', message: `No audited ledger is signed with the station key ${want}: the station's ledger was not included, or the key is not that station's. The keys found: ${keysFound()}.`, records: [] })
   }
   let pinFails = 0, pinsMissing = 0
-  for (const pn of parsePinLines(pinLines == null ? [] : pinLines)) {
+  const pins = parsePinLines(pinLines == null ? [] : pinLines)
+  // a pin file with no pin line checks nothing: it fails
+  if (pinLines != null && !pins.length) problems.push({ code: 'pin-file-empty', message: 'The pin file holds no pin lines (it is empty, or holds only blank lines and lines starting with #), so no head was checked against it. Give the file that watch or seal --pin-file wrote.', records: [] })
+  // one problem per ledger id that pins name and no audited ledger has
+  const missingPins = new Map()
+  for (const pn of pins) {
     if (pn.error) {
       pinFails++
       const message = `Pin line ${pn.line} could not be read (${pn.error}): ${_clip(pn.text || '', 80)}.`
@@ -2183,22 +2267,29 @@ export function auditMany(entries, opts = {}) {
       problems.push({ code: 'pin-unreadable', message, records: [] })
       continue
     }
-    const Ts = copiesOf(pn.ledgerId)
-    if (!Ts.length) {
+    const all = copiesOf(pn.ledgerId)
+    if (!all.length) {
       pinsMissing++
-      const message = `The pin file names ledger ${pn.ledgerId} (record ${pn.n}, pinned ${_when(pn.at)}), and no audited ledger has that id: the ledger was deleted, started over, or is kept outside this folder. Include a ledger kept elsewhere with --ledger <file> (in the app, drop it with the folder).`
-      expectations.pins.push({ line: pn.line, ledgerId: pn.ledgerId, n: pn.n, h: pn.h, at: pn.at, ok: false, message })
-      problems.push({ code: 'pin-ledger-missing', ledgerId: pn.ledgerId, message, records: [] })
+      let m = missingPins.get(pn.ledgerId)
+      if (!m) { m = { lines: [], last: pn, problem: { code: 'pin-ledger-missing', ledgerId: pn.ledgerId, message: '', records: [] } }; missingPins.set(pn.ledgerId, m); problems.push(m.problem) }
+      m.lines.push(pn.line)
+      if (pn.n >= m.last.n) m.last = pn
+      expectations.pins.push({ line: pn.line, ledgerId: pn.ledgerId, n: pn.n, h: pn.h, at: pn.at, ok: false, message: m.problem })
       continue
     }
-    const rs = Ts.map((T) => ({ T, ..._copyCheck(T, { n: pn.n, h: pn.h }, Ts.length > 1, 'pinned head') }))
+    for (const T of all) pinnedLs.add(T)
+    const Ts = all.filter((T) => !T.copyOf) // a copy of the ledger alone: checked through the ledger it copies
+    const rs = settle(Ts.map((T) => ({ T, ..._copyCheck(T, { n: pn.n, h: pn.h }, Ts.length > 1, 'pinned head') })), pn, 'pin')
     const ok = rs.every((x) => x.ok)
     const message = rs.map((x) => `${many ? `${x.T.label}: ` : ''}pin line ${pn.line} (${_when(pn.at)}): ${x.message}`).join(' ')
     expectations.pins.push({ line: pn.line, ledgerId: pn.ledgerId, ledger: Ts[0].li, n: pn.n, h: pn.h, at: pn.at, ok, message })
-    for (const T of Ts) pinnedLs.add(T)
     if (!ok) pinFails++
     for (const x of rs) if (!x.ok) problems.push({ code: 'pin', ledgerId: pn.ledgerId, ledger: x.T.li, message: `${many ? `${x.T.label}: ` : ''}pin line ${pn.line} (${_when(pn.at)}): ${x.message}`, records: [recRef(x.T, pn.n)] })
   }
+  for (const [id, m] of missingPins) {
+    m.problem.message = `The pin file names ledger ${id} (${_plural(m.lines.length, 'pin line', 'pin lines')}; the latest pins record ${m.last.n}, ${_when(m.last.at)}), and no audited ledger has that id. ${_GONE_TEXT}`
+  }
+  for (const x of expectations.pins) if (_isObj(x.message)) x.message = x.message.message
   // HON-1: pins and pinned heads that hold for some ledger do not cover the folder's own ledger when none names it (a
   // ledger started over beside a planted copy of the pinned one). When none holds, each one failed above already.
   let ledgersNotPinned = 0
@@ -2211,9 +2302,15 @@ export function auditMany(entries, opts = {}) {
 
   // what counted, said when it was not narrowed by the caller: measured inputs, approvals, and the ledgers no pinned
   // head covers (records cut from their end cannot show)
+  // decision 1 (2026-11-27): with no station keys listed, measured inputs are for review, one item per key counted
   const measuredKeys = new Map()
-  for (const s of S) for (const x of s.ins) if (x.state === 'measured') for (const m of x.measured) { const k = Ls[m.ledger].v.keyId || 'unknown'; if (!measuredKeys.has(k)) measuredKeys.set(k, Ls[m.ledger].station || Ls[m.ledger].label) }
-  if (!stationKeys && measuredKeys.size) for (const [k, st] of measuredKeys) add(notes, 'station-keys-not-listed', null, `${k} (${st})`)
+  for (const s of S) for (const x of s.ins) if (x.state === 'measured') for (const m of x.measured) {
+    const k = Ls[m.ledger].v.keyId || 'unknown'
+    let e = measuredKeys.get(k)
+    if (!e) measuredKeys.set(k, (e = { station: Ls[m.ledger].station || Ls[m.ledger].label, steps: new Set() }))
+    e.steps.add(s)
+  }
+  if (!stationKeys && measuredKeys.size) for (const [k, e] of measuredKeys) add(forReview, 'station-keys-not-listed', null, `${k} (${e.station}): counted as measuring the inputs of ${_plural(e.steps.size, 'agent step', 'agent steps')}`, [...e.steps].map((s) => recRef(s.L, s.n)))
   if (!reviewerKeys && approvedBy.size) for (const [k, who] of approvedBy) add(notes, 'reviewer-keys-not-listed', null, `${k || 'unknown'} (${who})`)
   for (const { s, d } of unlistedApprovals) add(notes, 'review-unlisted-key', null, `${stepName(s)}: approved by ${d.reviewer} (key ${d.keyId || 'unknown'}), not a listed reviewer key`, [{ ledgerId: d.ledgerId, ledger: d.ledger, n: d.n }])
   for (const L of Ls) if (!pinnedLs.has(L)) add(notes, 'no-pinned-head', null, `${pre(L)}${L.v.head ? `the head now is ${formatHead(L.v.head)}` : 'the ledger has no readable head'}`)
@@ -2222,7 +2319,6 @@ export function auditMany(entries, opts = {}) {
     'awaiting-review': (k) => `${_plural(k, 'agent step is', 'agent steps are')} awaiting review (no reviewer has signed off on ${k === 1 ? 'it' : 'them'}).`,
     'review-unknown-ledger': (k) => `${_plural(k, 'review names a record', 'reviews name records')} in a ledger that was not audited.`,
     'unexpected-key': (k) => `${_plural(k, 'ledger is', 'ledgers are')} signed with a key that is not among the expected ones.`,
-    'station-keys-not-listed': () => `Inputs count as measured when any ledger here sealed them (keys: ${_joinList([...measuredKeys].map(([k, st]) => `${k} (${st})`))}). List station keys with --station-key to rule out a ledger an agent made itself.`,
     'reviewer-keys-not-listed': () => `Approvals count from any key that signed a review here (keys: ${_joinList([...approvedBy].map(([k, who]) => `${k || 'unknown'} (${who})`))}). List reviewer keys with --reviewer-key to count only theirs.`,
     'review-unlisted-key': (k) => `${_plural(k, 'approval is', 'approvals are')} signed with a key that is not a listed reviewer key, so ${k === 1 ? 'it does' : 'they do'} not count.`,
     'no-pinned-head': () => _NO_PIN_TEXT,
@@ -2236,11 +2332,12 @@ export function auditMany(entries, opts = {}) {
     'files-not-checked': (k) => (k === 1 ? 'A ledger seals files, but no folder was checked against it.' : `${formatCount(k)} ledgers seal files, but no folder was checked against them.`),
     'outputs-not-checked': (k) => `${_plural(k, 'agent output is', 'agent outputs are')} present but could not be read, so ${k === 1 ? 'it was' : 'they were'} not checked.`,
     'no-inputs': (k) => `${_plural(k, 'agent step names', 'agent steps name')} no inputs: ${k === 1 ? 'its' : 'their'} outputs trace to nothing measured (a reviewer's approval clears this).`,
-    'duplicate-ledger': (k) => `${_plural(k, 'ledger has', 'ledgers have')} the same ledger id as another one audited: a copy of the same ledger (each pin and pinned head is checked against every copy).`,
+    'duplicate-ledger': (k) => `${_plural(k, 'ledger has', 'ledgers have')} the same ledger id as another one audited: a copy of the same ledger (each pin and pinned head is checked against every copy but a copy of the ledger alone, and an older copy is not a cut when another copy holds the pin and its files).`,
+    'station-keys-not-listed': () => `Inputs count as measured because a ledger here sealed them, and no station keys were listed (keys counted: ${_joinList([...measuredKeys].map(([k, e]) => `${k} (${e.station})`))}), so any key counts, even one an agent made to seal an input it invented. A reviewer's approval does not clear this: audit again with --station-key <key id> for each instrument (in the app, Station keys).`,
   }
   for (const g of notes) if (NOTE_TEXT[g.code]) g.message = NOTE_TEXT[g.code](g.count)
   for (const g of forReview) if (REVIEW_TEXT[g.code]) g.message = REVIEW_TEXT[g.code](g.count)
-  const ORDER = ['files-not-checked', 'not-checked', 'outputs-not-checked', 'duplicate-ledger', 'sealed-more-than-once', 'removed', 'untraced-input', 'no-inputs', 'step-cycle', 'input-changed-after-use', 'review-rejected', 'review-question']
+  const ORDER = ['files-not-checked', 'not-checked', 'outputs-not-checked', 'duplicate-ledger', 'sealed-more-than-once', 'removed', 'station-keys-not-listed', 'untraced-input', 'no-inputs', 'step-cycle', 'input-changed-after-use', 'review-rejected', 'review-question']
   forReview.sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code))
 
   // counts and verdict
@@ -2253,7 +2350,7 @@ export function auditMany(entries, opts = {}) {
     outputs: S.reduce((a, s) => a + s.outs.length, 0), outputsChanged: outChanged, outputsMissing: outMissing, outputsNotChecked: outNotChecked,
     reviews: reviews.length, stepsApproved: S.filter((s) => s.reviewState === 'approved').length, stepsQuestion: S.filter((s) => s.reviewState === 'question').length, stepsRejected: S.filter((s) => s.reviewState === 'rejected').length, stepsAwaiting: awaiting.length,
     problems: problems.length, ledgerProblems: sum('ledgerProblems'), review: forReview.length, reviewItems: forReview.reduce((a, g) => a + g.count, 0), notes: notes.length, filesRead: sum('filesRead'), bytesRead: sum('bytesRead'),
-    pinsChecked: expectations.pins.length, pinFails, pinsMissing, ledgersNotPinned, unexpectedKeys, reviewMismatch,
+    pinsChecked: expectations.pins.length, pinFails, pinsMissing, pinLedgersMissing: missingPins.size, pinFileEmpty: problems.some((p) => p.code === 'pin-file-empty') ? 1 : 0, ledgersNotPinned, ledgersNotPaired, unexpectedKeys, reviewMismatch,
   }
   const verdict = problems.length || (strict && (forReview.length || notes.length)) ? 'fail' : forReview.length ? 'review' : 'pass'
   const report = {
@@ -2275,7 +2372,7 @@ export function auditMany(entries, opts = {}) {
     },
     rerun: [],
   }
-  report.summary = _summaryMany(report, Ls)
+  report.summary = _summaryMany(report, Ls, signOffs)
   report.rerun = [
     'In a browser: open immutableqc.com/app/ and drop the lab folder (every ledger in it is found). Every file is read in the browser; nothing is uploaded.',
     _commandLine(folder, '<lab folder>', `${(stationKeys || []).map((k) => ` --station-key ${k}`).join('')}${(reviewerKeys || []).map((k) => ` --reviewer-key ${k}`).join('')}`, report.allowChanges.patterns),
@@ -2390,14 +2487,21 @@ function _lineageSummaries(S) {
   return summ.map((x, j) => (cyc[j] ? { ...x, ownCycle: true } : x))
 }
 
-function _summaryMany(r, Ls) {
+// signOffs: key id -> {keyId, reviewer, steps} (auditMany)
+function _summaryMany(r, Ls, signOffs = new Map()) {
   const c = r.counts
   if (r.verdict === 'pass') {
     const parts = [Ls.length === 1 ? 'the ledger is intact' : `all ${formatCount(Ls.length)} ledgers are intact`]
     if (c.sealed) parts.push(_passFiles(c) || 'every sealed file is recorded as removed')
     if (c.steps) {
       const open = r.steps.filter((s) => !s.lineage.tracesToMeasured).length
-      parts.push(open ? `${_plural(c.steps, 'agent step is', 'agent steps are')} recorded (${formatCount(open)} that ${open === 1 ? 'does' : 'do'} not trace to measurements ${open === 1 ? 'is' : 'are'} approved by a reviewer)` : `${_plural(c.steps, 'agent step is', 'agent steps are')} recorded with every input traced`)
+      const traced = !open ? ' with every input traced' : c.steps === 1 ? ', not tracing to measurements' : `, ${formatCount(open)} of them not tracing to measurements`
+      const by = (g) => `key ${g.keyId}, signed as ${_clipText(String(g.reviewer), 40)}`
+      const gs = [...signOffs.values()]
+      const who = []
+      if (c.stepsApproved) who.push(gs.length === 1 ? `${formatCount(c.stepsApproved)} approved by ${by(gs[0])}` : `${formatCount(c.stepsApproved)} approved (${gs.map((g) => `${formatCount(g.steps.size)} by ${by(g)}`).join('; ')})`)
+      if (c.stepsAwaiting) who.push(`${formatCount(c.stepsAwaiting)} awaiting review`)
+      parts.push(`${_plural(c.steps, 'agent step is', 'agent steps are')} recorded${traced}: ${who.join('; ')}`)
     }
     return `Pass: ${_joinList(parts)}${c.notes ? ` (${_plural(c.notes, 'note', 'notes')})` : ''}.`
   }
@@ -2415,7 +2519,9 @@ function _summaryMany(r, Ls) {
   if (c.unexpectedKeys) parts.push(`${_plural(c.unexpectedKeys, 'ledger is', 'ledgers are')} signed with a key not expected`)
   const sk = r.problems.filter((p) => p.code === 'station-key-not-found').length
   if (sk) parts.push(`${_plural(sk, 'station key signs', 'station keys sign')} no audited ledger`)
-  if (c.pinsMissing) parts.push(`${_plural(c.pinsMissing, 'pinned ledger is', 'pinned ledgers are')} missing`)
+  if (c.ledgersNotPaired) parts.push(`${_plural(c.ledgersNotPaired, 'ledger is', 'ledgers are')} not paired with the folder ${c.ledgersNotPaired === 1 ? 'it seals' : 'they seal'}`)
+  if (c.pinFileEmpty) parts.push('the pin file holds no pin lines')
+  if (c.pinLedgersMissing) parts.push(`${_plural(c.pinLedgersMissing, 'pinned ledger is', 'pinned ledgers are')} missing`)
   if (c.pinFails) parts.push(`${_plural(c.pinFails, 'pin does', 'pins do')} not match`)
   if (c.ledgersNotPinned) parts.push(`the folder's own ledger is not pinned`)
   if (c.reviewMismatch) parts.push(`${_plural(c.reviewMismatch, 'review names a record', 'reviews name records')} that changed after ${c.reviewMismatch === 1 ? 'it was' : 'they were'} reviewed`)

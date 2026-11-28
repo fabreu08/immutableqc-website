@@ -89,6 +89,9 @@ for (const [name, entry] of ENTRIES) {
         const list = (await c.send('tools/list', {})).result
         assert.equal(list.resultType, undefined)
         assert.deepEqual(list.tools.map((t) => t.name), ['check_inputs', 'record_step', 'trace', 'audit_summary'])
+        const auditTool = list.tools.find((t) => t.name === 'audit_summary')
+        assert.match(auditTool.description, /--station-key/)
+        assert.match(auditTool.description, /station-keys-not-listed/)
         for (const t of list.tools) {
           assert.equal(t.inputSchema.type, 'object')
           assert.equal(t.outputSchema.type, 'object')
@@ -353,6 +356,17 @@ describe('what an agent reads', { concurrency: false }, () => {
       assert.ok(au.forReview.some((m) => /names no inputs/.test(m)), au.forReview.join('|'))
       assert.ok(au.counts.pinsChecked > 0)
       assert.equal((await c.end()).code, 0)
+      // N3: a pin file that holds no pin lines fails audit_summary too (as in the CLI and the app)
+      const blank = join(W.dir, 'blank.pins')
+      writeFileSync(blank, '# heads\n\n')
+      const c3 = client(entry, ['--root', W.root, '--search', W.lab, '--station-key', real, '--pin-file', blank], { home: W.home, cwd: W.dir })
+      await c3.send('initialize', { protocolVersion: '2025-11-25', capabilities: {} })
+      c3.notify('notifications/initialized')
+      writeFileSync(blank, '# heads\n\n') // whatever the server pinned at start-up: the file holds no pin lines now
+      const au3 = (await call(c3, 'audit_summary', {})).result.structuredContent
+      assert.equal(au3.verdict, 'fail')
+      assert.ok(au3.problems.some((m) => /^The pin file holds no pin lines/.test(m)), au3.problems.join('|'))
+      assert.equal((await c3.end()).code, 0)
     } finally { for (const p of live) p.kill('SIGKILL'); W.cleanup() }
   })
 
