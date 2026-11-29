@@ -8,6 +8,70 @@ Captured 2026-11-29: each site loaded in Chromium at 1440 × 900 and at 390 × 8
 nothing clicked. Type, color and spacing values are measured from the pages' computed styles, not guessed. The
 screenshots are not kept in this repository, because they are other companies' pages.
 
+## Landing page plan (approved by the founder 2026-11-29)
+
+**Audience:** QC/QA reviewers and lab managers in regulated labs (Part 11, Annex 11, ISO/IEC 17025, ALCOA+, GMP, TNI)
+who sign off on what instruments and AI agents wrote; second, people building AI agents for science.
+**Single goal:** the visitor runs a real audit of the demo lab in the browser and sees its verdict.
+
+**Color tokens** (scoped to the landing page until the other pages move):
+
+| Token | Value | Use |
+|---|---|---|
+| `--bg` | `#060D14` | page |
+| `--ink` | `#E6EEF5` | body text |
+| `--muted` | `#8FA3B5` | secondary text; lines at low opacity |
+| `--pass` | `#00D4AA` | the one accent: the primary action and "verified" (teal always means checked and fine) |
+| `--review` | `#F2C46D` | the review verdict only |
+| `--fail` | `#FF8F80` | the fail verdict only |
+
+**Type:** IBM Plex Mono 500 for headings, ledger lines and labels; IBM Plex Sans 400 for reading text. The landing
+page drops Archivo C.
+
+**Layout:** the audit is the page. Text on the left; the demo lab's real ledger on the right with a reviewer's margin.
+Below, short sections that each show real output, not icon cards.
+
+```
+DESKTOP 1280
+┌────────────────────────────────────────────────────────────────────────┐
+│ IMMUTABLE QC        How it works  Regulated labs  For agents  [Audit ▸] │
+├───────────────────────────────┬────────────────────────────────────────┤
+│ LAB DATA, TOKENIZED.          │ demo-lab · ledger           demo data  │
+│ Records that verify           │  ✓ │ 1 file    plate-reader/run-14.csv │
+│ themselves.                   │  ✓ │ 2 file    plate-reader/run-15.csv │
+│                               │  ✓ │ 3 step    normalize → norm-14.csv │
+│ Each file your instruments    │  ✓ │ 4 review  approved · key 7A15…    │
+│ and agents write is sealed    │ ───┴───────────────────────────────────│
+│ into a signed, tamper-evident │ PASS · exit 0 · 2 files, 1 step,      │
+│ ledger. A reviewer checks it  │ 1 approval                             │
+│ in one click.                 │                                        │
+│ [ Audit the demo lab ]        │ ○ Change one reading, then audit again │
+│   Download iqc · SHA-256 …    │                                        │
+├───────────────────────────────┴────────────────────────────────────────┤
+│ WHAT A REVIEWER GETS    PASS 0  ·  REVIEW 3  ·  FAIL 1   (real output) │
+├────────────────────────────────────────────────────────────────────────┤
+│ REGULATED LABS   Part 11 · Annex 11 · 17025 · ALCOA+ · GMP · TNI  →    │
+├────────────────────────────────────────────────────────────────────────┤
+│ FOR AI AGENTS    $ node iqc.mjs audit lab --station-key …   MCP · llms │
+├────────────────────────────────────────────────────────────────────────┤
+│ WORKS NOW / UPCOMING        built on my own time · joseqc.com · no cookies │
+└────────────────────────────────────────────────────────────────────────┘
+
+PHONE 390: headline → sentence → [Audit the demo lab] → ledger card
+(margin, number, kind, shortened path) → verdict → sections stacked
+```
+
+**Signature element: the reviewer's margin.** As a GMP reviewer ticks each line of a batch record, the audit, run by
+the real core code in the browser on click, marks each ledger line ✓, ! or ✗. "Change one reading" edits one value in
+the demo data; the audit then marks ✗ on that line ("changed since it was sealed…", exit 1). Nothing moves at rest;
+with reduced motion the marks appear at once. Core loads only on that click.
+
+**Kept from the shared patterns:** one plain sentence first; real evidence in the first screen; one accent on the main
+action; mono voice; generous spacing; a narrow reading column. **Changed:** the evidence is the real audit, not a
+mock-up (honest demos); the accent carries a meaning (verified); no logo wall (no customers): the frameworks row names
+what reviewers are held to and links to the Regulatory page, with no certification claim; left-aligned, because the
+ledger needs width. **Rejected:** a horizontal strip of linked record blocks (a blockchain picture, and generic).
+
 ## Part 1. Ten references
 
 ### 1. Emerald Cloud Lab · emeraldcloudlab.com · automated cloud lab
@@ -124,7 +188,7 @@ screenshots are not kept in this repository, because they are other companies' p
 ### Brand constants (from the redesign brief)
 - Background `#060D14`, accent teal `#00D4AA`, IBM Plex Mono: the visual handshake with joseqc.com.
 - Self-hosted OFL fonts only: IBM Plex Mono and IBM Plex Sans (in `fonts/`). Archivo C, the current display face,
-  stays only if a redesign prototype shows it earns its place: an open question for the two-path decision.
+  is dropped from the landing page (plan above); the other pages decide when they move.
 - Status colors keep their meaning everywhere: teal for pass, amber for review, red for fail (`ui/theme.css`).
 - `ui/theme.css` today uses `#05080F` and its own teal; the redesign moves its tokens to the values above.
 
