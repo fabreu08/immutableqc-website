@@ -10,9 +10,9 @@
 //                                          reduced motion and hidden tab, the Overview story (stage steps, fast scroll,
 //                                          keyboard, phone figures, axe and overflow per state, URL bar, print), no-JS
 //                                          text, first-load budgets, CSP violations (the document set); the same for the
-//                                          landing page (index.html: also in each step of its hero; frames at rest with
-//                                          the hero off-screen, paused and after its story ends; no rAF or animation
-//                                          with reduced motion or a hidden tab; its no-JS text) and the app (app/: also
+//                                          landing page (index.html: also after its audit, and after "Change one
+//                                          reading": frames at rest; no rAF or animation with reduced motion or a
+//                                          hidden tab; its no-JS text) and the app (app/: also
 //                                          in the demo's pass and fail and the seal screen; frames at rest after the
 //                                          demo; no animation with reduced motion; no no-JS text check, as the app is
 //                                          a script); the redirect (dashboard/)
@@ -99,8 +99,11 @@ const STATES = {
     hexreason: async (p) => { await p.fill('#f-value', '1588811'); await p.fill('#reason', HEX_REASON); await p.click('[data-act=correct]'); await p.waitForTimeout(400) },
   },
   'overview.html': { menu: async (p) => { if (await p.locator('.menu-btn').isVisible()) { await p.click('.menu-btn'); await p.waitForTimeout(100) } } },
-  // the landing page rests on its hero's last step (Caught); the other three, picked with the step buttons (which pause it)
-  'index.html': Object.fromEntries(['written', 'sealed', 'edited'].map((k) => [k, async (p) => { await p.click(`#viz [data-go="${k}"]`); await p.waitForFunction((k) => document.getElementById('viz').dataset.phase === k, k); await p.waitForTimeout(150) }])),
+  // the landing page rests before its audit; then the audit of the demo lab (pass), and "Change one reading" (fail)
+  'index.html': {
+    'audit pass': async (p) => { await p.click('#audit'); await p.waitForSelector('#verdict[data-verdict="pass"]', { timeout: 30000 }); await p.waitForTimeout(600) },
+    'audit fail': async (p) => { await STATES['index.html']['audit pass'](p); await p.click('#change'); await p.waitForSelector('#verdict[data-verdict="fail"]', { timeout: 30000 }); await p.waitForTimeout(600) },
+  },
   // the app opens on Audit; the demo's pass, then its fail (one value changed), and the seal screen, through the header's tabs
   'app/': {
     'demo pass': async (p) => { await p.click('.modes a[data-mode="demo"]'); await p.waitForSelector('#demo [data-verdict="pass"]', { timeout: 30000 }); await p.waitForTimeout(150) },
@@ -367,17 +370,13 @@ for (const w of [375, 1280]) {
 console.log(`axe: ${R.axe.length} runs, ${R.axe.reduce((a, x) => a + x.violations.length, 0)} violations`)
 
 // ---------------------------------------------------------------------------------------------- 3. frames at rest, motion
-// The landing page's hero plays its story while it is in view (twice, then it rests on Caught), so it is checked where it
-// must be still: off-screen while playing, paused, after its story ends, and after a scroll through the page. The app has
-// no motion of its own: still after load and after the demo has run.
-const heroPhase = (p) => p.evaluate(() => ({ phase: document.getElementById('viz').dataset.phase, play: document.querySelector('#viz .viz-play-t').textContent.trim() }))
+// The landing page has no motion of its own: nothing animates at rest, before the audit, after it, and after "Change one
+// reading" (the audit loads core and the demo lab on the click; the margin marks line by line, then everything is still).
 const REST_STEPS = {
   'index.html': (p) => [
-    ['hero off-screen while its story plays (scrolled past it)', async () => { await p.evaluate(() => scrollTo(0, scrollY + document.getElementById('viz').getBoundingClientRect().bottom + 40)); await p.waitForTimeout(600) }],
-    ['hero in view, paused (Pause pressed)', async () => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(600); if ((await heroPhase(p)).play === 'Pause') await p.click('#viz .viz-play'); await p.evaluate(() => document.activeElement.blur()); await p.mouse.move(1, 1); await p.waitForTimeout(500) }],
-    // after a reload the hero sits wherever the layout puts it: at 390×844 its top is about 670 px down, under the 20%
-    // in view it needs to play, so it would wait on Caught with Pause forever; bring it into view so its story runs
-    ['after its story played to the end (twice, then it rests on Caught)', async () => { await p.reload({ waitUntil: 'networkidle' }); await p.evaluate(() => document.getElementById('viz').scrollIntoView({ block: 'center' })); await p.waitForFunction(() => document.getElementById('viz').dataset.phase === 'caught' && document.querySelector('#viz .viz-play-t').textContent.trim() === 'Play', null, { timeout: 60000, polling: 500 }); await p.waitForTimeout(500) }],
+    ['top, before the audit', async () => {}],
+    ['after the audit (pass)', async () => { await STATES['index.html']['audit pass'](p); await p.evaluate(() => document.activeElement.blur()); await p.mouse.move(1, 1); await p.waitForTimeout(500) }],
+    ['after "Change one reading" (fail)', async () => { await p.click('#change'); await p.waitForSelector('#verdict[data-verdict="fail"]', { timeout: 30000 }); await p.evaluate(() => document.activeElement.blur()); await p.mouse.move(1, 1); await p.waitForTimeout(800) }],
     ['after scrolling through, back at the top', async () => settle(p)],
   ],
   'app/': (p) => [
@@ -414,8 +413,8 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
     if (n) fail(`reduced motion: ${pg} started ${n} animations`)
   }
   await ctx.close()
-  // the hand-written pages with reduced motion: the landing page's hero starts nothing (no animation frame, no animation)
-  // and rests on Caught, and its Play steps through the story without either; the app's demo animates nothing
+  // the hand-written pages with reduced motion: the landing page starts nothing (no animation frame, no animation) at rest
+  // and after its audit (the marks appear at once); the app's demo animates nothing
   if (HAND_PAGES.length) {
     const c1 = await ctxFor(390, 844, { reduced: true }), q = await c1.newPage()
     await q.addInitScript(COUNT_ANIM); await q.addInitScript(COUNT_RAF)
@@ -423,11 +422,16 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
       await q.goto(BASE + pg, { waitUntil: 'networkidle' }); await q.waitForTimeout(1500); await settle(q)
       const r = { mode: 'reduced motion', pg }
       if (pg === 'index.html') {
-        r.atRest = { ...(await heroPhase(q)), ...(await q.evaluate(() => ({ raf: window.__raf, anim: window.__anim }))) }
-        await q.click('#viz .viz-play'); await q.waitForTimeout(2200)
-        r.played = { ...(await heroPhase(q)), ...(await q.evaluate(() => ({ raf: window.__raf, anim: window.__anim }))) }
-        if (r.atRest.raf || r.atRest.anim || r.atRest.phase !== 'caught') fail(`reduced motion: index.html at rest: ${JSON.stringify(r.atRest)} (no frame, no animation, on Caught)`)
-        if (r.played.raf || r.played.anim || r.played.phase === 'caught') fail(`reduced motion: index.html after Play: ${JSON.stringify(r.played)} (steps on without a frame or an animation)`)
+        const count = () => q.evaluate(() => ({ raf: window.__raf, anim: window.__anim + document.getAnimations().length }))
+        r.atRest = await count()
+        await STATES['index.html']['audit fail'](q); await q.waitForTimeout(1500)
+        const after = await count()
+        r.afterAudit = { raf: after.raf - r.atRest.raf, anim: after.anim, margin: await q.evaluate(() => [...document.querySelectorAll('#ledger li')].map((li) => li.dataset.mark || '').join(',')) }
+        if (r.atRest.raf || r.atRest.anim) fail(`reduced motion: index.html at rest: ${JSON.stringify(r.atRest)} (no frame, no animation)`)
+        if (r.afterAudit.anim || r.afterAudit.margin !== 'fail,pass,pass,pass,pass,pass,pass') fail(`reduced motion: index.html after the audit and the changed reading: ${JSON.stringify(r.afterAudit)} (no animation; the marks all there)`)
+        await q.waitForTimeout(800)
+        const quiet = await count()
+        if (quiet.raf !== after.raf) fail(`reduced motion: index.html still draws after the audit: ${JSON.stringify([after, quiet])}`)
       } else {
         if (pg === 'app/') await STATES['app/']['demo fail'](q)
         r.animations = await q.evaluate(() => window.__anim + document.getAnimations().filter((a) => a.playState === 'running').length)
@@ -437,15 +441,15 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
     }
     await c1.close()
   }
-  // a hidden tab (emulated): the landing page's hero never starts
+  // a hidden tab (emulated): the landing page starts nothing
   if (PAGES.includes('index.html')) {
     const c2 = await ctxFor(1440, 900), q = await c2.newPage()
     await q.addInitScript(() => { Object.defineProperty(Document.prototype, 'hidden', { get: () => true }); Object.defineProperty(Document.prototype, 'visibilityState', { get: () => 'hidden' }) })
     await q.addInitScript(COUNT_ANIM); await q.addInitScript(COUNT_RAF)
     await q.goto(BASE + 'index.html', { waitUntil: 'networkidle' }); await q.waitForTimeout(3000)
-    const r = { ...(await heroPhase(q)), ...(await q.evaluate(() => ({ raf: window.__raf, anim: window.__anim }))) }
+    const r = await q.evaluate(() => ({ raf: window.__raf, anim: window.__anim }))
     R.motion.push({ mode: 'hidden tab (emulated)', pg: 'index.html', ...r })
-    if (r.raf || r.anim || r.phase !== 'caught') fail(`hidden tab: index.html ${JSON.stringify(r)} (no frame, no animation, on Caught)`)
+    if (r.raf || r.anim) fail(`hidden tab: index.html ${JSON.stringify(r)} (no frame, no animation)`)
     await c2.close()
   }
   if (PAGES.includes('overview.html')) {
@@ -835,7 +839,6 @@ if (PAGES.includes('overview.html')) {
   // ships); the app is a script, so it has no no-JS text to compare
   for (const pg of [...DOC_PAGES, ...HAND_PAGES.filter((x) => x === 'index.html')]) {
     await po.goto(BASE + pg, { waitUntil: 'networkidle' }); await settle(po)
-    if (pg === 'index.html') { await po.click('#viz [data-go="caught"]'); await po.waitForTimeout(200) }
     await pf.goto(BASE + pg, { waitUntil: 'networkidle' })
     const a = await text(po, 'body'), b = await text(pf, 'body')
     const wa = words(a), wb = words(b), missing = [...wa].filter((x) => !wb.has(x))
@@ -845,14 +848,14 @@ if (PAGES.includes('overview.html')) {
     // agents.html (IQC-AG-01) describes the agent on real files, so it has v1's status line, as the landing page and the app do
     if (!b.includes(HAND.includes(pg) || pg === 'agents.html' ? V1_STATUS : STATUS)) fail(`no-JS: ${pg} lacks the status line`)
     if (pg === 'index.html') {
-      // without JavaScript: the hero on Caught with every value the script would write, its controls off (no Play, the
-      // step buttons disabled), and the download's SHA-256 beside its link
-      const hero = (q) => q.evaluate(() => { const v = document.getElementById('viz'); return { phase: v.dataset.phase, values: [...v.querySelectorAll('[data-fp], [data-sha], [data-sha-now], [data-size], [data-v], [data-name]')].map((e) => e.textContent.replace(/\s+/g, '')), sha: (document.querySelector('[data-sha256-of="download/iqc.mjs"]') || {}).textContent } })
+      // without JavaScript: the ledger's seven lines and its "Not audited yet" verdict, its two buttons off (the audit needs the
+      // script), and the download's SHA-256 beside its link
+      const hero = (q) => q.evaluate(() => ({ lines: document.querySelectorAll('#ledger li').length, verdict: document.getElementById('verdict').textContent.replace(/\s+/g, ' ').trim(), sha: (document.querySelector('[data-sha256-of="download/iqc.mjs"]') || {}).textContent }))
       const [hj, hn] = [await hero(po), await hero(pf)]
-      const ctl = await pf.evaluate(() => ({ play: !document.querySelector('#viz .viz-play').getClientRects().length, steps: [...document.querySelectorAll('#viz [data-go]')].every((b) => b.disabled) }))
-      R.nojs.push({ pg: 'index.html #viz', phase: hn.phase, values: hn.values.length, same: JSON.stringify(hj.values) === JSON.stringify(hn.values), controls: ctl, sha: hn.sha })
-      if (hn.phase !== 'caught' || JSON.stringify(hj.values) !== JSON.stringify(hn.values) || !hn.values.length) fail(`no-JS: index.html's hero is not on Caught with the values the script writes (${hn.phase}; ${JSON.stringify(hn.values).slice(0, 160)})`)
-      if (!ctl.play || !ctl.steps) fail(`no-JS: index.html's hero controls are live without JavaScript: ${JSON.stringify(ctl)}`)
+      const ctl = await pf.evaluate(() => ({ audit: !document.getElementById('audit').getClientRects().length, change: !document.getElementById('change').getClientRects().length }))
+      R.nojs.push({ pg: 'index.html #demo', lines: hn.lines, verdict: hn.verdict, controls: ctl, sha: hn.sha })
+      if (hn.lines !== 7 || !/^Not audited yet\./.test(hn.verdict)) fail(`no-JS: index.html's ledger is not its 7 lines with "Not audited yet" (${hn.lines}; ${hn.verdict})`)
+      if (!ctl.audit || !ctl.change) fail(`no-JS: index.html's audit buttons are live without JavaScript: ${JSON.stringify(ctl)}`)
       if (!/^[0-9a-f]{64}$/.test(hn.sha || '') || hn.sha !== hj.sha) fail(`no-JS: index.html does not show the SHA-256 of download/iqc.mjs (${hn.sha})`)
     }
     if (pg === 'overview.html') {

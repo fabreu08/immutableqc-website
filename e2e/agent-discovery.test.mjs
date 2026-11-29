@@ -10,8 +10,7 @@
 //     Upcoming, and none says "no API yet" or "Not an API".
 //   - The MCP server entry printed in llms.txt, run as printed (with the download as served, temporary folders and a
 //     temporary home folder), finds a sealed instrument file: check_inputs on a byte-identical copy says measured.
-// The landing page (index.html) belongs to its own owner: the brief's items for it (docs/build-notes/landing-agent-brief.md)
-// are marked todo here until that rewrite lands; the Lead turns them into plain tests then.
+// The landing page's items (docs/build-notes/landing-agent-brief.md) are plain tests at the end.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -151,17 +150,16 @@ test('the MCP server entry in llms.txt, run as printed, finds a sealed instrumen
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-// the landing page's items (docs/build-notes/landing-agent-brief.md): todo until its owner's rewrite lands
-const LANDING = 'the landing page brief (docs/build-notes/landing-agent-brief.md) is not applied yet'
-test('index.html: the meta description leads with the category', { todo: LANDING }, async () => {
+// the landing page's items (docs/build-notes/landing-agent-brief.md)
+test('index.html: the meta description leads with the category', async () => {
   assert.match(await text('index.html'), /<meta name="description" content="Tamper-evident records for automated research labs: seal every instrument file, record what AI agents read and wrote, audit a folder in one click\.">/)
 })
-test('index.html: names llms.txt in its head, and has a SoftwareApplication JSON-LD block', { todo: LANDING }, async () => {
+test('index.html: names llms.txt in its head, and has a SoftwareApplication JSON-LD block', async () => {
   const h = await text('index.html')
   assert.ok(h.includes('<link rel="describedby" href="llms.txt">'))
   assert.match(h, /<script type="application\/ld\+json">\{"@context":"https:\/\/schema\.org","@type":"SoftwareApplication"/)
 })
-test('index.html: a visible "For AI agents" section with the server entry, links to agents.html and llms.txt, Node.js 22, and no "Lineage" under Upcoming', { todo: LANDING }, async () => {
+test('index.html: a visible "For AI agents" section with the server entry, links to agents.html and llms.txt, Node.js 22, and no "Lineage" under Upcoming', async () => {
   const h = await text('index.html'), t = asText(h)
   assert.ok(t.includes('{"command": "node", "args": ["/path/to/iqc.mjs", "mcp", "--root", "/lab/agent-workspace", "--search", "/lab"]}'))
   assert.ok(h.includes('href="agents.html"') && h.includes('href="llms.txt"'))
