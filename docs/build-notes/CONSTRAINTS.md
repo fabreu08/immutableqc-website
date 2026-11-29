@@ -28,6 +28,7 @@ after the founder or the lead approves it.
 - Never name or hint at the founder's employer. Keep the line that the project is built on the founder's own time and
   not affiliated with or endorsed by any employer, with a link to joseqc.com.
 - No AI-generated imagery; fonts are self-hosted OFL fonts only.
+- Visual design: `DESIGN.md` (layout, type, color, spacing); every page follows it.
 - Git: work on the session branch, never force-push, never rewrite history, no pull request unless asked. Nothing
   goes to `main` (the live site) without the founder's approval for that push.
 - Outward actions (npm publish, registry or directory submissions, posts, scheduled tasks) need the founder's approval.
