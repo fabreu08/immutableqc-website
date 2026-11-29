@@ -7,6 +7,13 @@ A correction goes here once, instead of into a chat message that is gone the nex
 Agents never edit this file. A run that finds a new correction proposes the line in its report; the lead adds it
 after the founder or the lead approves it.
 
+## How to work (founder, 2026-11-29)
+
+- Think before coding: ask when unsure; don't silently pick one interpretation and run with it.
+- Simplicity first: the minimum code; any overengineering shows at a glance.
+- Surgical edits: touch only what the task needs; don't fix up neighboring code on the way.
+- Goal-driven: turn a fuzzy instruction into a target you can check before you start.
+
 ## Standing rules (read the source when the task touches it)
 
 - Repository layout, commands and file ownership: `AGENTS.md`. Never edit `index.html` or `ui/landing.*` unless the
